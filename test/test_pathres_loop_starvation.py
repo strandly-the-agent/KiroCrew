@@ -812,3 +812,43 @@ class TestBackgroundSessionWarmsTheSnapshotFirst:
         assert [kwargs["model"] for kwargs in constructed] == [_GLOBAL]
         assert "Failed to warm the agent spec snapshot" in caplog.text
         assert "snapshot unavailable" in caplog.text
+
+    def test_a_recycle_after_a_spec_write_keeps_the_background_pin(
+        self, tmp_path, monkeypatch, _discovery_pool
+    ) -> None:
+        """A spec write (``mate_worker_kit.apply_reporting`` announces one through
+        ``note_spec_change``) empties the snapshot; a background recycle right after
+        must still start the replacement on the agent's pin, not the chat model."""
+        import kiro_crew.providers.acp as acp_mod
+        from kiro_crew.config import loader
+        from kiro_crew.config import paths as config_paths
+        from kiro_crew.session import BACKGROUND_KEY, SessionManager
+
+        _lite_spec(tmp_path)
+        monkeypatch.setattr(config_paths, "_agents_dir_override", lambda: tmp_path)
+        monkeypatch.setattr(agent_discovery, "_KIRO_AGENTS_DIR", tmp_path)
+        constructed: list[dict] = []
+        monkeypatch.setattr(acp_mod, "AcpProvider", _recording_provider_class(constructed))
+        cfg = KiroCrewConfig(agent=loader.AgentConfig(model=_GLOBAL))
+        mgr = SessionManager(cfg, provider_factory=cfg.create_provider_factory())
+
+        async def write_then_recycle():
+            await mgr._ensure_background()
+            try:
+                async with mgr._lock:
+                    first = mgr._sessions[BACKGROUND_KEY].provider
+                first.context_usage_pct = lambda: 99.0  # at the recycle threshold
+                agent_discovery.note_spec_change(tmp_path / "mates" / "worker.json")
+                await mgr.recycle_background()
+                async with mgr._lock:
+                    return mgr._sessions[BACKGROUND_KEY].provider is not first
+            finally:
+                await mgr.close_all()
+
+        _, futures = _discovery_pool
+        try:
+            recycled = asyncio.run(write_then_recycle())
+        finally:
+            wait(futures, timeout=5)
+        assert recycled, "the background session was not recycled"
+        assert [kwargs["model"] for kwargs in constructed] == [_PIN, _PIN], constructed

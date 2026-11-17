@@ -1324,7 +1324,10 @@ _EXPECTED_WARM_CALL_SITE_LABELS: dict[str, list[tuple[str, str]]] = {
 # to. The channel is ``unknown``: the background session serves several.
 _EXPECTED_WARM_SPECS_CALL_SITE_LABELS: dict[str, list[tuple[str, str]]] = {
     "kiro_crew/cli_commands_eval.py": [("eval_agent", "cli")],
-    "kiro_crew/session_background.py": [("ensure_background", "unknown")],
+    "kiro_crew/session_background.py": [
+        ("ensure_background", "unknown"),
+        ("recycle_background", "unknown"),
+    ],
 }
 
 

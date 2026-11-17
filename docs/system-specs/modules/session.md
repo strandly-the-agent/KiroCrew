@@ -972,7 +972,9 @@ per-store `memory-consolidation:` session and cleanup path.
 
 `recycle_background()` is called after every background task completes.
 It checks context usage and **recycles** (kill + fresh spawn) the session
-if needed — no compaction, since background tasks are stateless:
+if needed — no compaction, since background tasks are stateless. Before the
+replacement's provider factory runs, it awaits `warm_agent_specs` so the
+replacement starts on the background agent's own model pin:
 
 - A turn refused as too long for the model's window → recycle, whatever
   percentage is reported, on the shared-conversation path only (backends outside

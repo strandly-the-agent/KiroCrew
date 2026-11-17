@@ -1286,6 +1286,10 @@ class BackgroundSessionRuntime:
 
             if not self._owner._provider_factory:
                 return
+            # Warm the spec snapshot first, as ``_ensure_background`` does: a spec
+            # write announced since the last warm empties it, and the factory's
+            # model lookup would then start the replacement on the chat model.
+            await warm_agent_specs(operation="recycle_background", source="unknown")
             # Spawn the replacement BEFORE tearing the old one down: a failed
             # spawn leaves the working session in place. As in
             # ``_ensure_background``, the permit is retained through stamping
