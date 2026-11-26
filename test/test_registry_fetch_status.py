@@ -75,6 +75,20 @@ def _clones(spawn: AsyncMock) -> int:
     return sum(1 for call in spawn.call_args_list if "clone" in call.args)
 
 
+@pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """Neutralise the pre-network redirect-config guard: these tests mock git
+    spawns generically and assert the failure cause/behaviour, so the guard would
+    otherwise read a mocked failure and refuse first. Its behaviour is covered in
+    ``test_apps_registry_no_redirects.py``."""
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
 class _Request:
     """Neither handler reads more off the request than its method and ``app`` (no ``state``)."""
 

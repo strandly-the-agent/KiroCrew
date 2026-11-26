@@ -30,6 +30,7 @@ import importlib.util
 import inspect
 import itertools
 import json
+import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -754,31 +755,41 @@ class TestAPatchOnTheFacadeReachesEveryCallSite:
                 i += 2
             return i
 
+        # Every registry git spawn runs the validated ABSOLUTE git, not a bare
+        # ``git`` resolved on PATH, so a git spawn is recognised by its basename.
+        def _is_git(argv: tuple[str, ...]) -> bool:
+            return bool(argv) and os.path.basename(argv[0]) == "git"
+
         # The non-git spawns keep their fixed leading shape.
-        non_git = [argv for argv in spawned if not (argv and argv[0] == "git")]
+        non_git = [argv for argv in spawned if not _is_git(argv)]
         assert non_git == [
             ("/bin/sh", "-c", "true"),
             ("/opt/test/npm", "install"),
         ], non_git
-        git_spawns = [argv for argv in spawned if argv and argv[0] == "git"]
-        # ``git remote get-url`` (the checkout origin read) plus the two clone sites.
+        git_spawns = [argv for argv in spawned if _is_git(argv)]
+        # ``git remote get-url`` (the checkout origin read), then the anonymous
+        # ``git clone --depth 1`` at each of the two clone sites. There is no
+        # pre-clone ``git config`` guard any more: the isolated git env (user config
+        # out of scope, validated absolute git) carries the property instead.
         assert len(git_spawns) == 3, git_spawns
-        origin, *clones = git_spawns
+        origin, *rest = git_spawns
         assert origin[_git_subcommand_index(origin) : _git_subcommand_index(origin) + 3] == (
             "remote",
             "get-url",
             "origin",
         ), origin
-        # Both remaining git spawns are the anonymous ``git clone --depth 1`` of
-        # indexes' and manifests' call sites: assert the subcommand slot and the
-        # ``--depth`` argument right after it.
+        clones = [a for a in rest if a[_git_subcommand_index(a)] == "clone"]
         assert len(clones) == 2, clones
         for clone in clones:
             sub = _git_subcommand_index(clone)
             assert clone[sub] == "clone", clone
             assert clone[sub + 1 : sub + 3] == ("--depth", "1"), clone
-        # The order the call sites ran in is preserved (indexes before manifests).
-        assert [argv[0] for argv in spawned] == [
+        # Every git spawn runs the one absolute binary resolved by ``_trusted_git``.
+        trusted = registry._trusted_git()
+        assert all(argv[0] == trusted for argv in git_spawns), git_spawns
+        # The order the call sites ran in is preserved: origin read, detect probe,
+        # then each clone site's clone, then the build.
+        assert [os.path.basename(argv[0]) if _is_git(argv) else argv[0] for argv in spawned] == [
             "git",
             "/bin/sh",
             "git",

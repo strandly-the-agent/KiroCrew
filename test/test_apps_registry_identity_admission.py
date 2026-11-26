@@ -26,6 +26,19 @@ from kiro_crew.apps import registry
 
 
 # Identity-refusal cleanup + provenance-signer freshness
+@pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """Neutralise the pre-network redirect-config guard: these tests mock git
+    spawns generically, so the guard would read a mocked failure and refuse
+    first. Its behaviour is covered in ``test_apps_registry_no_redirects.py``."""
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
 @pytest.mark.asyncio
 async def test_identity_refusal_preserves_preexisting_checkout(monkeypatch, tmp_path):
     """UPDATE path: a pull that brings a self-renaming manifest is refused
@@ -577,16 +590,19 @@ async def test_reused_checkout_pull_never_repoints_origin(monkeypatch, tmp_path)
 
     # ``git`` is argv[0]; the hooks/fsmonitor neutralizer ``-c`` pairs follow it,
     # then the ``pull --ff-only`` the reuse path has always run.
-    git_subs = [_subcommand(cmd) for cmd in spawned if cmd and cmd[0] == "git"]
+    def _is_git(cmd):
+        return bool(cmd) and os.path.basename(cmd[0]) == "git"
+
+    git_subs = [_subcommand(cmd) for cmd in spawned if _is_git(cmd)]
     assert git_subs == ["pull"], spawned
-    assert spawned[0][0] == "git" and spawned[0][-4:] == [
+    assert _is_git(spawned[0]) and spawned[0][-4:] == [
         "pull",
         "--ff-only",
         "https://example.com/new-home.git",
         "main",
     ], spawned
     for cmd in spawned:
-        if cmd and cmd[0] == "git":
+        if _is_git(cmd):
             assert f"core.hooksPath={os.devnull}" in cmd, cmd
     # Never repoints the origin remote.
     assert not any(cmd[:3] == ["git", "remote", "set-url"] for cmd in spawned)

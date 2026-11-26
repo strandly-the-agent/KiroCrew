@@ -33,6 +33,20 @@ def _no_recursion(fn, *args):
         pytest.fail(f"{fn.__name__} raised RecursionError on a nested body")
 
 
+@pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """Neutralise the pre-network redirect-config guard: these tests mock git
+    spawns generically, so the guard's own ``git config`` probe would read a
+    mocked failure and refuse. Its behaviour is covered in
+    ``test_apps_registry_no_redirects.py``."""
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
 class TestManifestCache:
     _DEMO = {"name": "demo", "repo": "https://github.com/o/demo.git", "branch": "main"}
 
@@ -518,12 +532,16 @@ class TestFetchAppManifest:
         assert got == {"name": "demo"}
         # Exactly the builder's env plus the network entries the git spawn may add,
         # with the English locale the private-repo classifier reads git's output in.
-        assert seen_env == [
-            {
-                **registry._git_network_env({"SENTINEL": "owner"}, "https://github.com/o/demo.git"),
-                "LC_ALL": registry._GIT_CLONE_LOCALE,
-            }
-        ]
+        assert len(seen_env) == 1
+        env = dict(seen_env[0])
+        # The network spawn also runs under an isolated empty HOME/XDG so the user's
+        # git config and credential helpers are out of scope; they are temp dirs.
+        assert "kirocrew-git-home-" in env.pop("HOME")
+        assert "kirocrew-git-xdg-" in env.pop("XDG_CONFIG_HOME")
+        assert env == {
+            **registry._git_network_env({"SENTINEL": "owner"}, "https://github.com/o/demo.git"),
+            "LC_ALL": registry._GIT_CLONE_LOCALE,
+        }
         assert grants == ["fetch_app_manifest"]
 
     @pytest.mark.asyncio
@@ -553,12 +571,16 @@ class TestFetchAppManifest:
         )
         # Exactly the builder's env plus the network entries the git spawn may add,
         # with the English locale the private-repo classifier reads git's output in.
-        assert seen_env == [
-            {
-                **registry._git_network_env({"SENTINEL": "anon"}, "https://github.com/o/demo.git"),
-                "LC_ALL": registry._GIT_CLONE_LOCALE,
-            }
-        ]
+        assert len(seen_env) == 1
+        env = dict(seen_env[0])
+        # The network spawn also runs under an isolated empty HOME/XDG so the user's
+        # git config and credential helpers are out of scope; they are temp dirs.
+        assert "kirocrew-git-home-" in env.pop("HOME")
+        assert "kirocrew-git-xdg-" in env.pop("XDG_CONFIG_HOME")
+        assert env == {
+            **registry._git_network_env({"SENTINEL": "anon"}, "https://github.com/o/demo.git"),
+            "LC_ALL": registry._GIT_CLONE_LOCALE,
+        }
         assert modes == ["strict"]
 
 

@@ -49,11 +49,17 @@ from kiro_crew.apps.registry import (
     known_registry_repos,
     minimal_env,
 )
-from kiro_crew.apps.registry_pipeline.checkout import _HOOKS_NEUTRALIZER_ARGV
-from kiro_crew.apps.registry_pipeline.git_targets import _lfs_endpoint_pin_argv
+from kiro_crew.apps.registry_pipeline.checkout import (
+    _HOOKS_NEUTRALIZER_ARGV,
+    _trusted_git,
+)
+from kiro_crew.apps.registry_pipeline.git_targets import (
+    _lfs_endpoint_pin_argv,
+)
 from kiro_crew.apps.registry_pipeline.subprocess_env import (
     _git_network_env,
     _proxy_env_has_credentials,
+    isolated_git_home,
 )
 from kiro_crew.apps.routes_static import _CONTENT_TYPES
 from kiro_crew.dashboard.conditional_get import conditional_response
@@ -555,8 +561,11 @@ async def _fetch_git_blob(
                 )
                 return False
         else:
+            git_bin = await asyncio.to_thread(_trusted_git)
+            if not git_bin:
+                return False
             clone_cmd = [
-                "git",
+                git_bin,
                 *_HOOKS_NEUTRALIZER_ARGV,
                 *_lfs_endpoint_pin_argv(git_url),
                 "clone",
@@ -575,27 +584,35 @@ async def _fetch_git_blob(
                 _prepare=wrap_argv,
             )
             sandboxed_cmd = cgroup_scope_argv(sandboxed_cmd)  # cgroup DoS ceiling
-            proc = await create_subprocess_limited(
-                *sandboxed_cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=_git_network_env(clone_env, git_url),
-            )
-            try:
-                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=_BLOB_FETCH_TIMEOUT)
-            except asyncio.CancelledError:
-                # A gateway shutdown must not leave the clone running with no owner.
-                await platform_compat.kill_and_reap(proc)
-                raise
-            except asyncio.TimeoutError:
-                proc.kill()
-                await proc.communicate()
-                logger.warning(
-                    "git clone timed out for %s/%s",
-                    _strip_git_target_userinfo(repo),
-                    file_path,
+            blob_env = _git_network_env(clone_env, git_url)
+            # The clone reads none of the user's git config: an empty temp HOME/XDG
+            # (removed after) on top of the system/global disable in
+            # ``_git_network_env``. A fresh ``git clone`` writes its own config.
+            with isolated_git_home() as _home_env:
+                blob_env = {**blob_env, **_home_env}
+                proc = await create_subprocess_limited(
+                    *sandboxed_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=blob_env,
                 )
-                return False
+                try:
+                    _, stderr = await asyncio.wait_for(
+                        proc.communicate(), timeout=_BLOB_FETCH_TIMEOUT
+                    )
+                except asyncio.CancelledError:
+                    # A gateway shutdown must not leave the clone running with no owner.
+                    await platform_compat.kill_and_reap(proc)
+                    raise
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.communicate()
+                    logger.warning(
+                        "git clone timed out for %s/%s",
+                        _strip_git_target_userinfo(repo),
+                        file_path,
+                    )
+                    return False
 
             if proc.returncode != 0:
                 logger.debug(

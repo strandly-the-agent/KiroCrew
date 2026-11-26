@@ -34,6 +34,7 @@ from kiro_crew.apps.registry_pipeline.checkout import (
     _git_fetch_branch,
     _mkdtemp_settled,
     _rmtree_force_settled,
+    _trusted_git,
 )
 from kiro_crew.apps.registry_pipeline.gh_credential import (
     _gh_access,
@@ -73,6 +74,7 @@ from kiro_crew.apps.registry_pipeline.subprocess_env import (
     _GIT_CLONE_LOCALE,
     _git_network_env,
     _proxy_env_has_credentials,
+    isolated_git_home,
     minimal_env,
 )
 from kiro_crew.sandbox import (
@@ -419,8 +421,12 @@ async def _fetch_external_registry_index(
                 )
                 return await _retry_with_gh(fetch_text, cause)
         else:
+            git_bin = await asyncio.to_thread(_trusted_git)
+            if not git_bin:
+                _sel_outcome("failed")
+                return _failed(_FETCH_CAUSE_OTHER)
             clone_cmd = [
-                "git",
+                git_bin,
                 *_HOOKS_NEUTRALIZER_ARGV,
                 *_lfs_endpoint_pin_argv(git_url),
                 "clone",
@@ -441,15 +447,20 @@ async def _fetch_external_registry_index(
             sandboxed_cmd = cgroup_scope_argv(sandboxed_cmd)  # cgroup DoS ceiling
             process_env = _git_network_env(minimal_env(), git_url)
             process_env["LC_ALL"] = _GIT_CLONE_LOCALE
-            proc = await create_subprocess_limited(
-                *sandboxed_cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=process_env,
-                start_new_session=platform_compat.IS_POSIX,
-                creationflags=platform_compat.CREATE_NEW_PROCESS_GROUP,
-            )
-            _, stderr = await _communicate_with_timeout(proc, timeout=_CLONE_TIMEOUT)
+            # The clone reads none of the user's git config: an empty temp HOME/XDG
+            # (removed after) on top of the system/global disable in
+            # ``_git_network_env``. A fresh ``git clone`` writes its own config.
+            with isolated_git_home() as _home_env:
+                process_env = {**process_env, **_home_env}
+                proc = await create_subprocess_limited(
+                    *sandboxed_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=process_env,
+                    start_new_session=platform_compat.IS_POSIX,
+                    creationflags=platform_compat.CREATE_NEW_PROCESS_GROUP,
+                )
+                _, stderr = await _communicate_with_timeout(proc, timeout=_CLONE_TIMEOUT)
             if proc.returncode != 0:
                 text = stderr.decode(errors="replace")
                 tail = _loggable_git_transport_output(text, credentialed=False)[-400:]

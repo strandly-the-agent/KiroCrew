@@ -14,6 +14,20 @@ from external_registry_helpers import _catalog_absent  # noqa: F401
 from external_registry_helpers import _explicit_registry_execution_admission  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """Neutralise the pre-network redirect-config guard: these tests mock git
+    spawns generically, so the guard's own ``git config`` probe would read a
+    mocked failure and refuse. Its behaviour is covered in
+    ``test_apps_registry_no_redirects.py``."""
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
 class TestCloneFailureDiagnostics:
     """An index-originated clone failure says it ran credential-free; an owner one does not.
 

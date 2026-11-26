@@ -44,6 +44,19 @@ _PROXY_VARS = {
 _PLAIN_PROXY = "http://proxy.example.invalid:3128"
 
 
+@pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """Neutralise the pre-network redirect-config guard: these tests mock git
+    spawns generically, so the guard would read a mocked failure and refuse
+    first. Its behaviour is covered in ``test_apps_registry_no_redirects.py``."""
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
 @pytest.fixture
 def proxy_env(monkeypatch):
     """A proxy URL that carries a password, plus a CA bundle."""
@@ -79,7 +92,15 @@ def test_git_network_env_adds_proxy_and_ca_variables(proxy_env):
 )
 def test_non_http_remotes_get_no_proxy_and_no_split(proxy_env, git_url):
     """Only git's HTTP transport reads the proxy, so SSH keeps its combined path."""
-    assert _git_network_env({"BASE": "1"}, git_url) == {"BASE": "1"}
+    # No proxy keys and no credential split for a non-http remote, but the
+    # user-config cut-off applies to every registry network spawn regardless of
+    # transport (an empty global/system config scope).
+    assert _git_network_env({"BASE": "1"}, git_url) == {
+        "BASE": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
     assert _proxy_env_has_credentials(git_url) is False
 
 

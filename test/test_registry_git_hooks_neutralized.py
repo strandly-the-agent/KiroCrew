@@ -28,6 +28,21 @@ import pytest
 from kiro_crew.apps import routes
 from kiro_crew.apps.registry_pipeline import checkout, indexes, manifests
 
+
+@pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """Neutralise the pre-network redirect-config guard: it spawns its own
+    ``git config`` before each network op, which would pollute these spawn/env
+    assertions. Its behaviour is covered in ``test_apps_registry_no_redirects.py``."""
+
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
 _HOOKS_VALUE = f"core.hooksPath={os.devnull}"
 
 
@@ -58,7 +73,7 @@ def _git_subcommand_index(argv: list[str]) -> int:
 
 def _assert_neutralized(argvs: list[list[str]]) -> None:
     """Every captured git argv must carry the hooks neutralizer before its subcommand."""
-    git_argvs = [a for a in argvs if a and a[0] == "git"]
+    git_argvs = [a for a in argvs if a and os.path.basename(a[0]) == "git"]
     assert git_argvs, f"expected at least one git spawn, captured: {argvs}"
     for argv in git_argvs:
         sub = _git_subcommand_index(argv)
@@ -82,7 +97,7 @@ def _install_capture(monkeypatch, module, sink: list[list[str]]) -> None:
         # closed so no call site reaches a disk read of a real checkout.
         sub = _git_subcommand_index(list(argv))
         tokens = list(argv)[sub : sub + 2]
-        if argv and argv[0] == "git" and tokens[:1] in (["init"], ["remote"]):
+        if argv and os.path.basename(argv[0]) == "git" and tokens[:1] in (["init"], ["remote"]):
             return _FakeProc(returncode=0, output=b"")
         return _FakeProc(returncode=1)
 
@@ -223,7 +238,7 @@ async def test_every_registry_git_spawn_carries_the_hooks_neutralizer(monkeypatc
         "_fetch_git_blob": await _capture_blob(monkeypatch, tmp_path),
     }
     for site, argvs in captures.items():
-        git_argvs = [a for a in argvs if a and a[0] == "git"]
+        git_argvs = [a for a in argvs if a and os.path.basename(a[0]) == "git"]
         assert git_argvs, f"{site} captured no git spawn: {argvs}"
         _assert_neutralized(argvs)
 
@@ -235,7 +250,7 @@ async def test_negative_control_removing_the_splice_makes_the_pull_site_red(monk
     with pytest.MonkeyPatch.context() as removed:
         removed.setattr(checkout, "_HOOKS_NEUTRALIZER_ARGV", ())
         argvs = await _capture_clone_or_pull_pull(removed, tmp_path)
-    git_argvs = [a for a in argvs if a and a[0] == "git"]
+    git_argvs = [a for a in argvs if a and os.path.basename(a[0]) == "git"]
     assert git_argvs, argvs
     with pytest.raises(AssertionError):
         _assert_neutralized(argvs)
@@ -284,8 +299,13 @@ async def _capture_fetch_branch_envs(
     for argv, env in seen:
         if env.get("NETWORK"):
             assert argv[_git_subcommand_index(argv)] == "fetch", argv
-            assert "GIT_CONFIG_GLOBAL" not in env, "the network step keeps the operator's config"
-            assert "GIT_CONFIG_NOSYSTEM" not in env, "the network step keeps the operator's config"
+            # The network step reads none of the user's git config: system and
+            # global config disabled, and an isolated HOME (not the gateway's) so
+            # ~/.gitconfig and a credential helper are out of scope too.
+            assert env.get("GIT_CONFIG_GLOBAL") == os.devnull, "network step cuts global config"
+            assert env.get("GIT_CONFIG_NOSYSTEM") == "1", "network step cuts system config"
+            assert env.get("GIT_TERMINAL_PROMPT") == "0", "network step never prompts"
+            assert env.get("HOME") != str(tmp_path / "gateway-home"), "network step isolates HOME"
     return seen
 
 

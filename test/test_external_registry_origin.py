@@ -52,6 +52,20 @@ def _git_subcommand_index(argv: list[str]) -> int:
     return i
 
 
+@pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """Neutralise the pre-network redirect-config guard: these tests mock git
+    spawns generically and assert the failure cause/behaviour, so the guard would
+    otherwise read a mocked failure and refuse first. Its behaviour is covered in
+    ``test_apps_registry_no_redirects.py``."""
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
 class TestStaleCloneOriginVerification:
     """A persisted clone's origin must be verified before any pull.
 
@@ -197,7 +211,8 @@ class TestManifestOriginGate:
 
         async def _spawn(*args, **kwargs):
             argv = list(args)
-            if argv[:4] == ["git", "remote", "get-url", "origin"]:
+            # argv[0] is the validated ABSOLUTE git, so match on the subcommand.
+            if argv[1:4] == ["remote", "get-url", "origin"]:
                 captured.setdefault("origin_reads", []).append(argv)
                 if origin_rc != 0:
                     return _Proc(b"", origin_rc)

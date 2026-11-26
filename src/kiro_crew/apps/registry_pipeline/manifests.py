@@ -37,6 +37,7 @@ from kiro_crew.apps.registry_pipeline.checkout import (
     _git_fetch_commit,
     _mkdtemp_settled,
     _rmtree_force_settled,
+    _trusted_git,
 )
 from kiro_crew.apps.registry_pipeline.clone_metadata import _clone_branch_matches
 from kiro_crew.apps.registry_pipeline.gh_credential import (
@@ -70,6 +71,7 @@ from kiro_crew.apps.registry_pipeline.subprocess_env import (
     _git_network_env,
     _proxy_env_has_credentials,
     anonymous_git_env,
+    isolated_git_home,
     minimal_env,
 )
 from kiro_crew.apps.store_links import sanitize_links
@@ -346,8 +348,11 @@ async def _fetch_app_manifest(
                 )
                 return await _retry_with_gh("\n".join(fetch_log))
         else:
+            git_bin = await asyncio.to_thread(_trusted_git)
+            if not git_bin:
+                return None
             clone_cmd = [
-                "git",
+                git_bin,
                 *_HOOKS_NEUTRALIZER_ARGV,
                 *_lfs_endpoint_pin_argv(git_url),
                 "clone",
@@ -370,15 +375,20 @@ async def _fetch_app_manifest(
                 _git_transport_env(credential_target, git_url, clone_env), git_url
             )
             transport_env["LC_ALL"] = _GIT_CLONE_LOCALE
-            proc = await create_subprocess_limited(
-                *sandboxed_cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=transport_env,
-                start_new_session=platform_compat.IS_POSIX,
-                creationflags=platform_compat.CREATE_NEW_PROCESS_GROUP,
-            )
-            _, stderr = await _communicate_with_timeout(proc, timeout=_CLONE_TIMEOUT)
+            # The clone reads none of the user's git config: an empty temp HOME/XDG
+            # (removed after) on top of the system/global disable in
+            # ``_git_network_env``. A fresh ``git clone`` writes its own config.
+            with isolated_git_home() as _home_env:
+                transport_env = {**transport_env, **_home_env}
+                proc = await create_subprocess_limited(
+                    *sandboxed_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=transport_env,
+                    start_new_session=platform_compat.IS_POSIX,
+                    creationflags=platform_compat.CREATE_NEW_PROCESS_GROUP,
+                )
+                _, stderr = await _communicate_with_timeout(proc, timeout=_CLONE_TIMEOUT)
             if proc.returncode != 0:
                 clone_output = stderr.decode(errors="replace").strip()
                 if provenance is not None and _is_ssh_sign_in_refusal(clone_output):

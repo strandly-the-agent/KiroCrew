@@ -12,6 +12,7 @@ every sibling; shared fixtures live in ``external_registry_helpers.py``.
 from __future__ import annotations
 
 import logging
+import os
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
@@ -189,8 +190,12 @@ class TestInstallPathCredentialPosture:
         assert err is None
         env = captured["env"]
         # minimal_env carries NONE of the anonymous credential-suppression keys.
-        assert "GIT_CONFIG_NOSYSTEM" not in env
-        assert "GIT_CONFIG_GLOBAL" not in env
+        # Every registry fetch now reads none of the user's git CONFIG (system and
+        # global disabled); the owner posture is distinguished by keeping the
+        # ambient SSH identity (no anonymous BatchMode suppression), not by config.
+        assert env.get("GIT_CONFIG_NOSYSTEM") == "1"
+        assert env.get("GIT_CONFIG_GLOBAL") == os.devnull
+        assert "BatchMode=yes" not in env.get("GIT_SSH_COMMAND", "")
         # Sandbox mode is the host-derived context decision, not forced strict.
         assert captured["mode"] == reg._context_clone_sandbox_mode(url)
 
@@ -394,8 +399,12 @@ class TestSameRepoCredentialCarveOut:
 
         # Owner-designated: minimal_env (no credential suppression) + context sandbox.
         env = captured["env"]
-        assert "GIT_CONFIG_NOSYSTEM" not in env
-        assert "GIT_CONFIG_GLOBAL" not in env
+        # Every registry fetch now reads none of the user's git CONFIG (system and
+        # global disabled); the owner posture is distinguished by keeping the
+        # ambient SSH identity (no anonymous BatchMode suppression), not by config.
+        assert env.get("GIT_CONFIG_NOSYSTEM") == "1"
+        assert env.get("GIT_CONFIG_GLOBAL") == os.devnull
+        assert "BatchMode=yes" not in env.get("GIT_SSH_COMMAND", "")
         # SSH host is trusted → context mode is standard (not forced strict).
         assert captured["mode"] == reg._context_clone_sandbox_mode(
             "ssh://git.example.com/team/MyRegistry"
@@ -488,8 +497,12 @@ class TestSameRepoCredentialCarveOut:
         assert err is None
         env = captured["env"]
         # Owner-designated: minimal_env without credential suppression.
-        assert "GIT_CONFIG_NOSYSTEM" not in env
-        assert "GIT_CONFIG_GLOBAL" not in env
+        # Every registry fetch now reads none of the user's git CONFIG (system and
+        # global disabled); the owner posture is distinguished by keeping the
+        # ambient SSH identity (no anonymous BatchMode suppression), not by config.
+        assert env.get("GIT_CONFIG_NOSYSTEM") == "1"
+        assert env.get("GIT_CONFIG_GLOBAL") == os.devnull
+        assert "BatchMode=yes" not in env.get("GIT_SSH_COMMAND", "")
         # Context sandbox mode for trusted SSH host → standard.
         assert captured["mode"] == reg._context_clone_sandbox_mode(url)
 

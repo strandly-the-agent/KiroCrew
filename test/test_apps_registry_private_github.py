@@ -36,6 +36,20 @@ _PINNED = "a" * 40
 
 
 @pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """Neutralise the pre-network redirect-config guard: these tests mock git
+    spawns generically and assert the failure cause/behaviour, so the guard would
+    otherwise read a mocked failure and refuse first. Its behaviour is covered in
+    ``test_apps_registry_no_redirects.py``."""
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
+@pytest.fixture(autouse=True)
 def _provider_bins_not_strict(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
     """Every test starts outside strict provider-binary mode; strict cases opt in."""
     _floor_monkeypatch.delenv("KIROCREW_PROVIDER_BIN_STRICT", raising=False)
@@ -492,14 +506,15 @@ async def test_the_gh_fetch_reads_the_gh_sign_in_and_no_other_credential_folder(
 async def test_a_private_app_without_a_trusted_git_never_runs_the_gh_fetch(
     fake_git: _FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(registry, "_resolve_gh_git", lambda: "")
+    # Every registry git spawn now runs the one validated absolute git; with none
+    # resolvable, no spawn runs at all (the fetch fails closed before the network).
+    monkeypatch.setattr(registry, "_trusted_git", lambda: "")
     dest = tmp_path / "sources" / "private-app"
     with patch.object(registry, "_gh_access", new=AsyncMock(return_value=(_GH, ""))):
         err = await registry._git_clone_or_pull(_URL, "main", dest, [])
-    assert len(fake_git.network_calls()) == 1
+    assert fake_git.network_calls() == []
     assert err is not None and err["ok"] is False
-    # The retry stops at its first step: without a trusted git nothing runs.
-    assert err["error"] == "git init failed"
+    assert "no trusted git" in err["error"]
     assert not dest.exists()
 
 
@@ -516,7 +531,8 @@ async def test_an_existing_private_app_updates_through_an_isolated_gh_fetch(
 
     async def spawn(*argv: str, **kwargs: Any) -> _Proc:
         proc = await fake_git.spawn(*argv, **kwargs)
-        if list(argv) == ["git", "remote", "get-url", "origin"]:
+        # argv[0] is the validated ABSOLUTE git, so match on the subcommand.
+        if list(argv)[1:4] == ["remote", "get-url", "origin"]:
             return _Proc(0, (_URL + "\n").encode())
         return proc
 

@@ -27,6 +27,20 @@ from kiro_crew.testing.wait import finished
 # the one-module registry and against the split one.
 
 
+@pytest.fixture(autouse=True)
+def _redirect_guard_off(_floor_monkeypatch):
+    """The redirect-config guard spawns its own ``git config`` before each network
+    op; these tests assert exact fetch/pull spawns, so neutralise it to a no-op.
+    Its own behaviour is covered in ``test_apps_registry_no_redirects.py``."""
+
+    # The pre-network redirect-config guard was removed: registry git spawns now
+    # run a validated absolute git with the user's git config out of scope (empty
+    # HOME/XDG + system/global disabled), so there is no extra ``git config`` probe
+    # to neutralise. Kept as a no-op so the autouse dependency order is unchanged.
+    _ = _floor_monkeypatch
+    return
+
+
 class TestTheBundledSeedIsTheWheelsOwnFile:
     def test_the_seed_path_sits_beside_the_registry_module(self):
         # The seed ships as ``kiro_crew/apps/app-registry.json``; a module that
@@ -254,7 +268,7 @@ class TestTimeoutsAreReadWhereTheyAreUsed:
             return list(argv), None
 
         async def _spawn(*argv, **kwargs):
-            if argv[:2] == ("git", "init"):
+            if argv and os.path.basename(argv[0]) == "git" and argv[1:2] == ("init",):
                 dest.mkdir(parents=True)
             if "fetch" in argv:
                 return _NeverExits()
@@ -420,8 +434,10 @@ class TestGitFetchAndPullFailClosed:
 
         async def _spawn(*argv, **kwargs):
             spawned.append(tuple(argv))
+            # argv[0] is the validated ABSOLUTE git, so match on its basename.
+            norm = (os.path.basename(argv[0]), *argv[1:]) if argv else argv
             for prefix, make in plan:
-                if argv[: len(prefix)] == prefix:
+                if norm[: len(prefix)] == prefix:
                     return make(argv, kwargs)
             return self._Proc()
 
@@ -477,7 +493,9 @@ class TestGitFetchAndPullFailClosed:
             sandbox_mode="strict",
         )
         assert result == {"ok": False, "name": "demo-app", "error": "git fetch failed (exit 1)"}
-        assert not any(argv[:2] == ("git", "init") for argv in spawned)
+        assert not any(
+            a and os.path.basename(a[0]) == "git" and a[1:2] == ("init",) for a in spawned
+        )
         assert (dest / "keep.txt").read_text(encoding="utf-8") == "user state"
 
     @pytest.mark.asyncio
@@ -494,6 +512,7 @@ class TestGitFetchAndPullFailClosed:
         monkeypatch.setattr(registry, "is_clone_host_trusted", lambda target: True)
         monkeypatch.setattr(registry, "_clone_origin_url", _origin)
         monkeypatch.setattr(registry, "_read_clone_branch", lambda path: "main")
+
         spawned = self._spawns(
             monkeypatch,
             [(("git", "-c"), lambda a, k: self._Proc(returncode=1, output=b"no"))],
@@ -504,11 +523,20 @@ class TestGitFetchAndPullFailClosed:
             "ok": False,
             "error": "git pull failed (exit 1); not installing stale code",
         }
-        # The hooks/fsmonitor neutralizer and the LFS endpoint pin are spliced in
-        # right after ``git``.
-        hooks = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
+        # The hooks/fsmonitor/redirect neutralizer and the LFS endpoint pin are
+        # spliced in right after ``git``. No URL-derived key is built.
+        hooks = (
+            "-c",
+            f"core.hooksPath={os.devnull}",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "http.followRedirects=false",
+        )
         lfs_pin = ("-c", f"lfs.url={url}/info/lfs")
-        assert spawned == [("git", *hooks, *lfs_pin, "pull", "--ff-only", url, "main")]
+        assert spawned == [
+            (registry._trusted_git(), *hooks, *lfs_pin, "pull", "--ff-only", url, "main")
+        ]
         assert log[-1] == "git pull failed (exit 1) — aborting"
         assert (dest / ".git").is_dir(), "a failed pull leaves the checkout in place"
 
