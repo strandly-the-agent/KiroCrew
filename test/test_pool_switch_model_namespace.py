@@ -107,3 +107,19 @@ async def test_the_spelling_follows_the_capability_not_the_backend_name(monkeypa
     monkeypatch.setattr(caps_mod, "capabilities_for", _codex_on_claude_ids)
     set_model = await _switch(ACP_BACKEND_CODEX)
     set_model.assert_awaited_once_with(CLAUDE_SPELLING)
+
+
+@pytest.mark.asyncio
+async def test_a_claim_that_withholds_an_unserved_model_records_the_refusal() -> None:
+    """A run that named the model can then tell it never ran, as after a cold start."""
+    mgr, _factory = _make_manager(pool_agent="kirocrew")
+    pooled = _pooled("")
+    pooled.client.model_pin_refused = ""
+    pooled.available_models = MagicMock(return_value=[{"modelId": "claude-opus-5.5"}])
+    mgr._drain_and_claim = AsyncMock(return_value=pooled)
+    mgr._schedule_replenish = MagicMock()
+    with patch.object(type(mgr), "_resolve_agent_model", return_value="claude-opus-5.5"):
+        await mgr.get_or_create("test-key", agent="kirocrew", model="gpt-6.1-sol")
+
+    pooled.client.set_model.assert_not_awaited()
+    assert pooled.client.model_pin_refused == "gpt-6.1-sol"

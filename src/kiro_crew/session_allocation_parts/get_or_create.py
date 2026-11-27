@@ -1284,6 +1284,9 @@ async def _get_or_create_impl(
                                 switch_model,
                                 pool_model,
                             )
+                            # The same record a cold start's withhold leaves, so
+                            # a caller that named this model learns it never ran.
+                            cast(Any, provider).client.model_pin_refused = switch_model
                         elif _model_is_a_launch_argument(provider):
                             # The harness takes its model only at launch, so a
                             # switch would relaunch the claimed process: the

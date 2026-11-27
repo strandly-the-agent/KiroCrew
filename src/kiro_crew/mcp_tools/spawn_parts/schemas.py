@@ -513,8 +513,11 @@ def schemas(*, names_only: bool = False) -> list[dict[str, Any]]:
                             "the kiro backend list them with "
                             "`kiro-cli chat --list-models --format json`; another backend "
                             "(e.g. codex) accepts only ids from its own model list and "
-                            "refuses ids from kiro's catalog. Setting it can force the "
-                            "dedicated-process path (~3-5s start, ~0.55 GB per subagent)."
+                            "refuses ids from kiro's catalog. A model this account is not "
+                            "served fails the run with model_unavailable before its "
+                            "prompt, never running on the default in its place. Setting "
+                            "it can force the dedicated-process path (~3-5s start, "
+                            "~0.55 GB per subagent)."
                         ),
                     },
                     "backend": {

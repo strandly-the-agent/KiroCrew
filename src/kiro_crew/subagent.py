@@ -348,6 +348,7 @@ from kiro_crew.subagent_parts.model_choice import (  # noqa: F401
     _effort_channel,
     _effort_judged_at_session_start,
     _pinned_model_shares,
+    _refused_spawn_pin,
     _resolved_model_of,
     _route_unpinned_start,
     _spawn_effective_model,

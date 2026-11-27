@@ -1712,6 +1712,11 @@ class AcpSessionProvider(LLMProvider):
         """The model a non-strict push was refused on — see the handle's field."""
         return self._handle.model_pin_refused
 
+    @model_pin_refused.setter
+    def model_pin_refused(self, value: str) -> None:
+        """Record a refusal decided above the handle (AcpClient-compatible attribute)."""
+        self._handle.model_pin_refused = value
+
     @property
     def model_pin_partial(self) -> str:
         """The bare model a pair pin landed as — see the handle's field."""

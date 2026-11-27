@@ -43,6 +43,27 @@ def _resolved_model_of(client: object) -> str:
     return "" if model == DEFAULT_MODEL else model
 
 
+def _refused_spawn_pin(info: SubagentInfo, client: object) -> str:
+    """The model this spawn named when its session refused to serve it, else ``""``.
+
+    A session withholds a startup pin the account is not served and stays on the
+    backend default without raising (``model_pin_refused``). For a run the caller
+    pinned that default would answer as if it were the named model, so a review
+    "on model X" would really be a second review by the default. Only the spawn's
+    own pin (``info.model``) counts: a configured role pin or a routed tier is
+    the operator's default choice, and a session that stays on the backend
+    default in its place keeps working as before. Never raises.
+    """
+    pinned = str(info.model or "").strip()
+    if not pinned or pinned == DEFAULT_MODEL:
+        return ""
+    try:
+        refused = getattr(client, "model_pin_refused", "")
+    except Exception:
+        return ""
+    return refused if isinstance(refused, str) else ""
+
+
 def _subagent_default_model(cfg: Any = None) -> str:
     """Explicit sub-agent model pin (``agent.role_models['subagent']``), or ``""``.
 
