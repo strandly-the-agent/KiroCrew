@@ -219,6 +219,10 @@ async def _handle_initialize(
     stub_uuid: str,
     msg: dict[str, Any],
 ) -> None:
+    from kiro_crew.mcp_gateway import (
+        backend_caller_scope as _scope_hooks,  # lazy: the facade binds no new name
+    )
+
     original_id = msg.get("id")
     if original_id is None:
         raise ValueError("initialize without id")
@@ -254,6 +258,7 @@ async def _handle_initialize(
     # the KIROCREW_MCP_APPS flag is on). Must follow the strip so the
     # injected frame is our copy, never the stub's.
     forward_msg = _inject_inflight_capability(_inject_client_extensions(forward_msg))
+    forward_msg = _scope_hooks.offer_roots(self, forward_msg)
     self._upstream_init_frame = _without_id(forward_msg)
     forward_msg["id"] = fid
     self.touch()
@@ -378,6 +383,10 @@ async def prime_initialize(
     the shared completion event. Raises :class:`BackendGone` if the
     backend is not alive, the handshake fails, or it times out.
     """
+    from kiro_crew.mcp_gateway import (
+        backend_caller_scope as _scope_hooks,  # lazy: the facade binds no new name
+    )
+
     if not self.is_alive:
         raise BackendGone(self._dead_reason or "backend not alive")
     if self._init_state == "ready":
@@ -407,6 +416,9 @@ async def prime_initialize(
         # MCP Apps: same injection as _handle_initialize so a respawned
         # backend sees the identical ui capability (flag-gated no-op).
         forward_msg = _inject_inflight_capability(_inject_client_extensions(forward_msg))
+        # The same roots offer as the first handshake, so a respawned server
+        # that needs roots still gets them (``backend_caller_scope``).
+        forward_msg = _scope_hooks.offer_roots(self, forward_msg)
         self._upstream_init_frame = _without_id(forward_msg)
         forward_msg["id"] = fid
         self.touch()
