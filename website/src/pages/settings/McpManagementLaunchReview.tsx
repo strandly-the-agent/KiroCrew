@@ -26,7 +26,6 @@ import {
   type LaunchRefusal,
   launchIsApprovable,
   type McpRowState,
-  offersRootsAnswer,
 } from './mcpManagementModel'
 import {
   type DrawnLaunch,
@@ -260,12 +259,9 @@ export function ServerDetailsBody({
 }) {
   return (
     <div className="min-w-0 space-y-2 rounded-lg bg-[var(--hover)] px-3 py-2 text-[12px] leading-relaxed text-[var(--muted)]">
-      {/* A roots row that offers its answer already says why on the row. */}
-      {!offersRootsAnswer(server) && (
-        <p id={detailsWhyId(server.name)} className="m-0 break-words text-[12.5px] [overflow-wrap:anywhere]">
-          {i18nT(detailsWhyKey(server, state, refusal))}
-        </p>
-      )}
+      <p id={detailsWhyId(server.name)} className="m-0 break-words text-[12.5px] [overflow-wrap:anywhere]">
+        {i18nT(detailsWhyKey(server, state, refusal))}
+      </p>
       {refusal ? (
         <RefusalLaunch refusal={refusal} />
       ) : server.transport === 'stdio' ? (
@@ -516,6 +512,36 @@ function ShareSwitch({
 }
 
 /**
+ * A per-project row's one control: the Share switch, on by default. On shares
+ * the server by the chats of one project; off keeps it one per chat (stored as
+ * the operator's "don't share" choice). It approves nothing, so it never asks.
+ */
+export function ProjectShareSwitch({
+  server,
+  busy,
+  describedBy,
+  onChange,
+}: {
+  server: McpManagedServer
+  busy: boolean
+  describedBy?: string
+  onChange: (dontShare: boolean) => void
+}) {
+  const labelId = `mcp-share-label-${server.name}`
+  const on = server.declined !== true
+  return (
+    <ShareSwitch
+      on={on}
+      disabled={busy}
+      labelId={labelId}
+      labelledBy={`${labelId} ${serverNameId(server.name)}`}
+      describedBy={describedBy}
+      onClick={() => onChange(on)}
+    />
+  )
+}
+
+/**
  * The one control a row offers: an "Enable MCP sharing" switch.
  *
  * Turning it on is one click: the page reads the launch and, if it can be
@@ -562,7 +588,7 @@ export function ShareAction({
   // On, the switch always turns off. Off, it turns on only where sharing works.
   // A marked row that cannot share (an env a shared copy would withhold, or a
   // refused launch with no approvable identity) is not drawn as a switch: an
-  // "on" switch beside "direct" or "Can't share" gives two answers. It gets
+  // "on" switch beside "one per chat" or "Can't share" gives two answers. It gets
   // one plain Remove button, which takes the mark off.
   const cannotShare =
     server.stub &&
