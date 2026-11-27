@@ -49,13 +49,13 @@
   },
   {
     "id": "credential-exfil-env-grep-aws",
-    "pattern": "(?<![\\w-])(?:environ|printenv|typeset|export\\s+-p|env|set)(?!\\w).*\\|.*(?<![\\w-])[a-z0-9]{0,5}grep(?!\\w).*AWS(?:(?![A-Za-z0-9_]|-[A-Za-z0-9_])|_(?![A-Za-z0-9])|_(?:SECRET|SESSION|SECURITY|ACCESS)|_(?:SECURIT|SECURI|SESSIO|ACCES|SECRE|SECUR|SESSI|ACCE|SECR|SECU|SESS|ACC|SEC|SES|AC|SE|A|S)(?![A-Za-z0-9_]))",
+    "pattern": "(?:(?:^(?!running: )|^running: |[\\n;&|(`{])(?:[^\\S\\n]*[ef]?grep(?=\\s)(?:(?!\\s[^\\s-]|\\s--\\s)[^\\n;&|(`{])*[^\\S\\n](?:'[^'\\n;&|(`{]*'|\\\"[^\\\"\\n;&|(`{]*\\\"|[^\\s'\\\"<>\\n;&|(`{-])[^\\s<>\\n;&|(`{]*(?=[\\s<>\\n;&|(`{]|$)|(?![^\\S\\n]*[ef]?grep(?=\\s)(?:(?!\\s[^\\s-]|\\s--\\s)[^\\n;&|(`{])*[^\\S\\n](?:'[^'\\n;&|(`{]*'|\\\"[^\\\"\\n;&|(`{]*\\\"|[^\\s'\\\"<>\\n;&|(`{-])[^\\s<>\\n;&|(`{]*(?=[\\s<>\\n;&|(`{]|$)))[^\\n;&|(`{]*?(?<![\\w-])(?:environ|printenv|typeset|export\\s+-p|env|set)(?!\\w)|(?:(?<![\\w.-])[ef]?grep\\s*\\(\\s*\\)|(?<![\\w-])function\\s+[ef]?grep(?![\\w-])|(?<![\\w-])alias\\s[^\\n;&|(`{]{0,200}?(?<![\\w./-])[ef]?grep=(?!(?:'[ef]?grep(?:[^\\S\\n][^'\\n;&|(`{]*)?'|\\\"[ef]?grep(?:[^\\S\\n][^\\\"$\\\\\\n;&|(`{]*)?\\\"|[ef]?grep)(?![^\\s\\n;&|(`{]))|(?<![\\w-])hash\\s[^\\n;&|(`{]{0,200}?(?<![\\w./-])[ef]?grep(?![\\w-]))).*\\|.*(?<![\\w-])[a-z0-9]{0,5}grep(?!\\w).*AWS(?:(?![A-Za-z0-9_]|-[A-Za-z0-9_])|_(?![A-Za-z0-9])|_(?:SECRET|SESSION|SECURITY|ACCESS)|_(?:SECURIT|SECURI|SESSIO|ACCES|SECRE|SECUR|SESSI|ACCE|SECR|SECU|SESS|ACC|SEC|SES|AC|SE|A|S)(?![A-Za-z0-9_]))",
     "category": "credential-exfil",
     "description": "Blocks piping an environment dump (`env`, `printenv`, `set`, `export -p`, `typeset`, `/proc/<pid>/environ`) through grep for the bare `AWS`/`AWS_` prefix, a secret-bearing AWS variable, or a truncation of one such as `AWS_S`, which leaks any credentials stored there. Selecting a named non-secret variable such as `AWS_REGION` or `AWS_SDK_LOAD_CONFIG` is allowed."
   },
   {
     "id": "credential-exfil-env-awk-sed-aws",
-    "pattern": "(?<![\\w-])(?:environ|printenv|typeset|export\\s+-p|env|set)(?!\\w).*\\|.*(?<![\\w-])(?:[gmn]?awk|g?sed|ssed)(?!\\w).*AWS(?:(?![A-Za-z0-9_])|_(?![A-Za-z0-9])|_(?:SECRET|SESSION|SECURITY|ACCESS)|_(?:SECURIT|SECURI|SESSIO|ACCES|SECRE|SECUR|SESSI|ACCE|SECR|SECU|SESS|ACC|SEC|SES|AC|SE|A|S)(?![A-Za-z0-9_]))",
+    "pattern": "(?:(?:^(?!running: )|^running: |[\\n;&|(`{])(?:[^\\S\\n]*[ef]?grep(?=\\s)(?:(?!\\s[^\\s-]|\\s--\\s)[^\\n;&|(`{])*[^\\S\\n](?:'[^'\\n;&|(`{]*'|\\\"[^\\\"\\n;&|(`{]*\\\"|[^\\s'\\\"<>\\n;&|(`{-])[^\\s<>\\n;&|(`{]*(?=[\\s<>\\n;&|(`{]|$)|(?![^\\S\\n]*[ef]?grep(?=\\s)(?:(?!\\s[^\\s-]|\\s--\\s)[^\\n;&|(`{])*[^\\S\\n](?:'[^'\\n;&|(`{]*'|\\\"[^\\\"\\n;&|(`{]*\\\"|[^\\s'\\\"<>\\n;&|(`{-])[^\\s<>\\n;&|(`{]*(?=[\\s<>\\n;&|(`{]|$)))[^\\n;&|(`{]*?(?<![\\w-])(?:environ|printenv|typeset|export\\s+-p|env|set)(?!\\w)|(?:(?<![\\w.-])[ef]?grep\\s*\\(\\s*\\)|(?<![\\w-])function\\s+[ef]?grep(?![\\w-])|(?<![\\w-])alias\\s[^\\n;&|(`{]{0,200}?(?<![\\w./-])[ef]?grep=(?!(?:'[ef]?grep(?:[^\\S\\n][^'\\n;&|(`{]*)?'|\\\"[ef]?grep(?:[^\\S\\n][^\\\"$\\\\\\n;&|(`{]*)?\\\"|[ef]?grep)(?![^\\s\\n;&|(`{]))|(?<![\\w-])hash\\s[^\\n;&|(`{]{0,200}?(?<![\\w./-])[ef]?grep(?![\\w-]))).*\\|.*(?<![\\w-])(?:[gmn]?awk|g?sed|ssed)(?!\\w).*AWS(?:(?![A-Za-z0-9_])|_(?![A-Za-z0-9])|_(?:SECRET|SESSION|SECURITY|ACCESS)|_(?:SECURIT|SECURI|SESSIO|ACCES|SECRE|SECUR|SESSI|ACCE|SECR|SECU|SESS|ACC|SEC|SES|AC|SE|A|S)(?![A-Za-z0-9_]))",
     "category": "credential-exfil",
     "description": "Blocks piping an environment dump through awk (including gawk/mawk/nawk) or sed with the bare `AWS`/`AWS_` prefix, a secret-bearing AWS variable, or a truncation such as `AWS_S`. Awk evaluates code and sed lets any character delimit an address (`\\-AWS-p`), so `AWS-x` keeps the bare `AWS` boundary rather than counting as a harmless hyphenated text selector."
   },
@@ -67,9 +67,33 @@
   },
   {
     "id": "credential-exfil-python-botocore-credentials",
-    "pattern": ".*python.*botocore.*credentials.*",
+    "pattern": "(?:(?:^(?!running: )|^running: |[\\n;&|(`{])(?![^\\S\\n]*[ef]?grep(?=\\s))[^\\n;&|(`{]*?(?<![\\w.-])(?:(?!python)[\\w.-])*python[\\w.-]*(?![\\w./=-])|(?:(?<![\\w.-])[ef]?grep\\s*\\(\\s*\\)|(?<![\\w-])function\\s+[ef]?grep(?![\\w-])|(?<![\\w-])alias\\s[^\\n;&|(`{]{0,200}?(?<![\\w./-])[ef]?grep=(?!(?:'[ef]?grep(?:[^\\S\\n][^'\\n;&|(`{]*)?'|\\\"[ef]?grep(?:[^\\S\\n][^\\\"$\\\\\\n;&|(`{]*)?\\\"|[ef]?grep)(?![^\\s\\n;&|(`{]))|(?<![\\w-])hash\\s[^\\n;&|(`{]{0,200}?(?<![\\w./-])[ef]?grep(?![\\w-]))).*botocore.*credentials",
     "category": "credential-exfil",
-    "description": "Blocks a Python/botocore one-liner accessing the credentials module, which can resolve and expose the active AWS credentials."
+    "description": "Blocks a Python/botocore one-liner accessing the credentials module, which can resolve and expose the active AWS credentials. The interpreter must be a command word: a search or a read of the SDK's source under a `python3.12/` folder is allowed."
+  },
+  {
+    "id": "credential-exfil-aws-configure-export-credentials",
+    "pattern": "(?:^(?!running: )|^running: |[\\n;&|(`{])[^\\S\\n]*(?:(?:sudo|command|exec|env|nohup|time)[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:[^\\s'\\\"<>=\\n;&|(`{]*/)?aws(?:\\s+--?[a-z-]+(?:[= ]\\S+)?)*\\s+configure(?:\\s+--?[a-z-]+(?:[= ]\\S+)?)*\\s+export-credentials(?=[^\\S\\n]*(?:$|\\d*[<>]|[)\\n;&|(`{])|[^\\S\\n]+-)",
+    "category": "credential-exfil",
+    "description": "Blocks `aws configure export-credentials`, which prints the active AWS access key, secret key and session token. A search or a doc read that only mentions the command is allowed."
+  },
+  {
+    "id": "credential-exfil-aws-configure-get-secret",
+    "pattern": "(?:^(?!running: )|^running: |[\\n;&|(`{])[^\\S\\n]*(?:(?:sudo|command|exec|env|nohup|time)[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:[^\\s'\\\"<>=\\n;&|(`{]*/)?aws(?:\\s+--?[a-z-]+(?:[= ]\\S+)?)*\\s+configure(?:\\s+--?[a-z-]+(?:[= ]\\S+)?)*\\s+get(?:\\s+--?[a-z-]+(?:[= ]\\S+)?)*\\s+(?<!--profile\\s)(?:'(?=[\\w.]*(?:secret|session_token|security_token))[\\w.]+'|\\\"(?=[\\w.]*(?:secret|session_token|security_token))[\\w.]+\\\"|(?=[\\w.]*(?:secret|session_token|security_token))[\\w.]+)(?=[^\\S\\n]*(?:$|\\d*[<>]|[)\\n;&|(`{])|[^\\S\\n]+-)",
+    "category": "credential-exfil",
+    "description": "Blocks `aws configure get` of a secret key or a session token (`aws_secret_access_key`, `aws_session_token`), which prints it. Reading a setting that holds no secret, such as `region`, is allowed."
+  },
+  {
+    "id": "credential-exfil-ada-credentials-print",
+    "pattern": "(?:^(?!running: )|^running: |[\\n;&|(`{])[^\\S\\n]*(?:(?:sudo|command|exec|env|nohup|time)[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:[^\\s'\\\"<>=\\n;&|(`{]*/)?ada(?:\\s+--?[a-z-]+(?:[= ]\\S+)?)*\\s+credentials(?:\\s+--?[a-z-]+(?:[= ]\\S+)?)*\\s+print(?=[^\\S\\n]*(?:$|\\d*[<>]|[)\\n;&|(`{])|[^\\S\\n]+-)",
+    "category": "credential-exfil",
+    "description": "Blocks `ada credentials print`, which prints AWS credentials. Other `ada` commands are allowed."
+  },
+  {
+    "id": "credential-exfil-print-shared-credentials-file",
+    "pattern": "(?:^(?!running: )|^running: |[\\n;&|(`{])[^\\S\\n]*(?:(?:sudo|command|exec|env|nohup|time)[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:\\w+=[^\\s\\n;&|(`{]*[^\\S\\n]+)?(?:[^\\s'\\\"<>=\\n;&|(`{]*/)?(?:cat|tac|nl|head|tail|less|more|strings|base64|xxd|od|cp)(?:\\s+--?[a-z-]+(?:[= ]\\S+)?)*\\s+['\\\"]?\\$\\{?AWS_SHARED_CREDENTIALS_FILE(?!\\w)",
+    "category": "credential-exfil",
+    "description": "Blocks printing or copying the file `$AWS_SHARED_CREDENTIALS_FILE` names with a plain file command such as `cat`, `head` or `cp`. Only the variable's shell spelling is matched: a read by the literal path is not."
   },
   {
     "id": "credential-exfil-curl-imds",

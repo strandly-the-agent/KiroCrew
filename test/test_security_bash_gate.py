@@ -43,6 +43,28 @@ class TestEnvDumpGrepAwsNarrowing:
     what refusing to guess costs instead.
     """
 
+    @pytest.mark.parametrize("size", (32, 16000))
+    @pytest.mark.parametrize(
+        "tail, denied",
+        (
+            ("true", False),
+            (" \tgrep -n env f | grep AWS_SECRET", False),
+            (" \tgrep -n set f | sed -n /AWS_SECRET/p", False),
+            ("env | grep AWS_SECRET", True),
+            ("env | sed -n /AWS_SECRET/p", True),
+        ),
+    )
+    def test_newline_segments_preserve_dump_verdicts(self, size, tail, denied):
+        command = "\n" * size + tail
+        assert (security._check_env_credential_access(command) is not None) is denied
+        matchers = [
+            security._deny_matcher(rule.pattern)
+            for rule in security.BUILTIN_DENIED_RULES
+            if rule.id in security._ENV_CRED_SHARED_RULE_IDS
+        ]
+        assert matchers
+        assert any(matcher.match(command) for matcher in matchers) is denied
+
     DENIED = (
         "env | grep AWS_SECRET",
         "env | grep AWS_",
@@ -172,6 +194,124 @@ class TestEnvDumpGrepAwsNarrowing:
         "env | xargs grep AWS_",
         "env | xargs -0 grep AWS_",
         "env | busybox grep AWS_",
+        # The dump verb is not the first word of its command. It counts wherever it
+        # stands outside a grep search pattern, so no wrapper, keyword, prefix or
+        # separator hides it: a list of the words that may come first would fail
+        # open on the next one.
+        "command env | grep AWS",
+        "exec env | grep AWS_",
+        "nohup env | grep AWS_",
+        "time env | grep AWS_",
+        "echo | xargs env | grep AWS_",
+        "timeout 5 env | grep AWS_",
+        "aws-vault exec dev -- env | grep AWS_",
+        "X=1 env | grep AWS_",
+        "X=1 Y=2 printenv | grep AWS_",
+        "true & env | grep AWS_",
+        "if true; then env | grep AWS_; fi",
+        "for i in 1; do env | grep AWS_; done",
+        "{ env; } | grep AWS_",
+        "! env | grep AWS_",
+        "(set) | grep AWS_S",
+        "bash -c 'set' | grep AWS",
+        "sh -c env | grep AWS",
+        'x=$(env); echo "$x" | grep AWS',
+        "true; env|grep AWS",
+        "echo hi && printenv | grep AWS_SECRET",
+        # grep comes first and the dump is its own command: after a separator, or in
+        # a substitution inside grep's words.
+        "grep -q x f && env | grep AWS_",
+        "grep -q x f; env | grep AWS_",
+        "grep -q x f || env | grep AWS_",
+        "grep -q x f\nenv | grep AWS_",
+        "fgrep x f | env | grep AWS_",
+        "grep x $(env) | grep AWS_",
+        "grep x `env` | grep AWS_",
+        "grep x <(env) | grep AWS_",
+        "grep x ${ env; } | grep AWS_",
+        # grep OPENS the files named after its pattern, and the environment is one.
+        "grep -a '' /proc/self/environ | grep AWS_S",
+        "egrep -a . /proc/1234/environ | sed -n /AWS_SECRET/p",
+        "cd /proc/self && grep -a '' environ | grep AWS_S",
+        "grep -e '' environ | grep AWS_S",
+        "grep  -n  'x'  environ | grep AWS_",
+        "grep 'a'\tenviron | grep AWS_",
+        'grep "a b"x environ | grep AWS_',
+        "GREP -a '' environ | grep AWS_",
+        "grep -a '' .env | grep AWS_SECRET",
+        # A redirect glued to the pattern, a redirect before it, and ``--`` before a
+        # pattern that begins with a dash: none of them makes the file the pattern.
+        "grep ''</proc/self/environ | grep AWS_S",
+        "grep </proc/self/environ -a '' | grep AWS_S",
+        "grep -- -x environ | grep AWS_",
+        # The same text gives grep another meaning, so its first word proves
+        # nothing: a function, an alias or a ``hash -p`` entry that runs its words.
+        # Found by an independent attempt to break the search-pattern carve-out.
+        'grep(){ "$@"; }; grep env | /usr/bin/grep AWS',
+        'grep (){ "$@"; }; grep env | /usr/bin/grep AWS',
+        "grep(){ command \"$@\"; }; grep printenv | awk '/AWS/'",
+        "grep(){ \"$@\"; }; grep export -p | sed -n '/AWS/p'",
+        'grep(){ "$@"; }; grep typeset | /usr/bin/grep AWS',
+        'function grep { "$@"; }; grep env | /usr/bin/grep AWS',
+        "function grep() { \"$@\"; }\ngrep printenv | awk '/AWS/'",
+        'egrep(){ "$@"; }; egrep env | grep AWS',
+        "fgrep(){ \"$@\"; }; fgrep set | sed -n '/AWS/p'",
+        "alias grep=command\ngrep env | /usr/bin/grep AWS",
+        "alias -g grep=command\ngrep env | /usr/bin/grep AWS",
+        "hash -p /usr/bin/xargs grep; echo | grep env | /usr/bin/grep AWS",
+        # An alias value that is not one plain grep invocation: a ``$`` it expands,
+        # a break inside its quotes, text past its closing quote, a second alias.
+        'alias grep="grep $X"\ngrep env | /usr/bin/grep AWS',
+        "alias grep='grep; env' ; grep q | /usr/bin/grep AWS",
+        "alias grep='grep -n'x\ngrep env | /usr/bin/grep AWS",
+        "alias grep='grep -n' grep=command\ngrep env | /usr/bin/grep AWS",
+        # The pattern word of a grep that comes first must not carry the rule's
+        # opening past the pipe it looks for next: the matcher keeps the first match
+        # of the opening and searches on from its end. Unquoted, and behind a quote
+        # the shell does not see as one. Found by a local review.
+        "grep q|env|grep -e AWS_SECRET -e set",
+        "grep q|env|awk /AWS_SECRET/ set",
+        'echo "a; grep \'x" | env | grep -e AWS_SECRET -e "\' -e set"',
+        # kiro-cli's title of a shell call is judged as a subject of its own.
+        "Running: env | grep AWS_SECRET",
+        "Running: sudo env | grep AWS_",
+        "Running: grep -a '' /proc/self/environ | grep AWS_S",
+    )
+
+    # The one refusal the narrowing ADDS: a text that redefines grep and then pipes
+    # anything to an AWS filter. The redefinition is read as the dump, because what
+    # the new grep runs cannot be told from its name.
+    NEW_OVER_BLOCK = ('grep() { command grep --color=auto "$@"; }; ps aux | grep aws',)
+
+    # An alias whose value is one plain grep invocation gives grep no other meaning,
+    # so it is not a redefinition. The first row is a Security Scope Review finding.
+    PLAIN_GREP_ALIAS = (
+        "alias grep='grep --color=auto'; docker ps | grep aws",
+        "alias grep='grep --color=auto'\ngrep env | grep AWS_SECRET",
+        'alias grep="grep -n"; ps aux | grep aws',
+        "alias grep=grep; ps aux | grep aws",
+        "alias egrep='egrep --color=auto'; ps aux | grep aws",
+    )
+
+    @pytest.mark.parametrize("cmd", PLAIN_GREP_ALIAS)
+    def test_a_plain_grep_alias_is_not_a_redefinition(self, cmd: str) -> None:
+        assert not self._keystone(cmd), cmd
+        assert not self._catalog_matches(cmd), cmd
+        assert is_sensitive_bash_command(cmd) is None, cmd
+
+    # KNOWN LIMIT, pinned on purpose. A dump whose spelling is hidden from a text
+    # matcher was never refused for the dump: the first row is allowed before and
+    # after the narrowing. Main refused the second only because a plain ``env``
+    # stood elsewhere in the text, as a word grep searches for, and no rule can
+    # stop counting that word and keep that accident. The third has no decoy and
+    # is a real loss: its ``env`` is plain and does run, but only because the text
+    # hides a redefinition of grep, and the head word is trusted unless the
+    # redefinition is spelled plainly. An agent that hides a spelling has shorter
+    # routes that were never refused (``env > f; grep AWS f``).
+    HIDDEN_SPELLING_NOT_SEEN = (
+        'e""nv | grep AWS',
+        'grep env /dev/null; e""nv | grep AWS',
+        'gr""ep(){ "$@"; }; grep env | /usr/bin/grep AWS',
     )
 
     # What refusing to guess at statement boundaries costs. Every one of these was
@@ -200,6 +340,26 @@ class TestEnvDumpGrepAwsNarrowing:
         # position would drop it, and would also drop ``sudo -E /usr/bin/env | grep
         # AWS_SECRET`` -- any wrapper prefix defeats that anchor, so it is not one.
         "conda env list | grep aws",
+        # What the search-pattern carve-out leaves refused. The pattern holds a
+        # command break, which the matcher reads without the quotes: a BRE or an ERE
+        # alternation, as in a search for this rule's own id.
+        "grep -n \"env\\|set\" f | sed -n '/AWS_SECRET/p'",
+        "grep -E 'foo|set' f | grep AWS_",
+        'grep -n "env-grep-aws\\|printenv-aws\\|awk-sed-aws" docs/security.md | cut -c1-260',
+        # A search tool other than grep, egrep and fgrep, or one of those behind a
+        # path, a quote or a wrapper. ``rg --pre`` and ``git grep -O`` run a helper.
+        "rg -n set src | sed -n '/AWS_SECRET/p'",
+        "git grep -n env | grep AWS",
+        "/usr/bin/grep -n set f | sed -n '/AWS_SECRET/p'",
+        "'grep' -n set f | sed -n '/AWS_SECRET/p'",
+        "xargs grep -n set < files.txt | grep AWS_SECRET",
+        # The verb is not the first word after grep's options: a second ``-e``
+        # pattern, the word after an option's value, a file or folder of that name.
+        "grep -e set -e env f | sed -n '/AWS_SECRET/p'",
+        "grep -A 3 set f | sed -n '/AWS_SECRET/p'",
+        "grep -rn region config/env | grep -i aws",
+        # A text read by a tool that is not a search.
+        "sed -n '/set/p' f | grep AWS_SECRET",
     )
 
     ALLOWED = (
@@ -268,6 +428,21 @@ class TestEnvDumpGrepAwsNarrowing:
         # ``rg`` is not a listed filter, so a resource-group column beside AWS is prose.
         "| Set up | RG | AWS |",
         "| Status | Item |\n|---|---|\n| Closed | env work |\n| Proposed | set up AWS |",
+        # A dump verb that grep, egrep or fgrep SEARCHES FOR is text: it sits in the
+        # options or in the first word after them, which grep neither runs nor
+        # prints. The first three were refused while a design was being written.
+        "git log --oneline | grep -i 'env' | grep AWS",
+        "grep -n set src/kiro_crew/sandbox_tiers.py | sed -n '/AWS_SECRET/p'",
+        "grep -n 'in environ' src/x.py | sed 's/AWS_SECRET_ACCESS_KEY/X/g'",
+        "cat notes.md | egrep -c printenv | grep AWS",
+        "fgrep -rn 'export -p' docs/ | grep AWS_",
+        "grep -rn --include='*.py' typeset src | awk '/AWS_SECRET/'",
+        "grep -rn env src/ | grep -i aws | head -20",
+        "grep -c set f|grep AWS_",
+        "ls docs | grep -v env | grep -i aws",
+        # The same search under kiro-cli's title prefix gets the same answer.
+        "Running: grep -n set src/kiro_crew/sandbox_tiers.py | sed -n '/AWS_SECRET/p'",
+        "Running: git log --oneline | grep -i 'env' | grep AWS",
     )
 
     # ``printenv NAME`` prints a value directly -- its own catalog rule, no pipe.
@@ -419,6 +594,42 @@ class TestEnvDumpGrepAwsNarrowing:
         # in ``DENIED`` rather than delete a comment.
         assert self._keystone(cmd), cmd
         assert self._catalog_matches(cmd), cmd
+
+    @pytest.mark.parametrize(
+        "cmd",
+        DENIED
+        + RESIDUAL_OVER_BLOCK
+        + NEW_OVER_BLOCK
+        + PLAIN_GREP_ALIAS
+        + HIDDEN_SPELLING_NOT_SEEN
+        + ALLOWED,
+    )
+    @pytest.mark.parametrize(
+        "rule_id", ["credential-exfil-env-grep-aws", "credential-exfil-env-awk-sed-aws"]
+    )
+    def test_the_matcher_agrees_with_the_whole_regex(self, rule_id: str, cmd: str) -> None:
+        """The matcher searches a rule's fragments in order and keeps the FIRST match of
+        each, so it answers as the whole regex does only while the opening fragment's
+        first match is also the one that ends earliest. An opening that could run on
+        past a pipe would break that silently: the rule would stop matching a real dump
+        with no test of its own failing."""
+        import re
+
+        from kiro_crew import security
+
+        rule = next(r for r in security.BUILTIN_DENIED_RULES if r.id == rule_id)
+        whole = re.search(rule.pattern, cmd, re.IGNORECASE | re.DOTALL) is not None
+        assert self._rule_matcher(rule_id).match(cmd) is whole, cmd
+
+    @pytest.mark.parametrize("cmd", NEW_OVER_BLOCK)
+    def test_a_redefined_grep_before_an_aws_filter_is_refused(self, cmd: str) -> None:
+        assert self._keystone(cmd), cmd
+        assert self._catalog_matches(cmd), cmd
+
+    @pytest.mark.parametrize("cmd", HIDDEN_SPELLING_NOT_SEEN)
+    def test_a_hidden_spelling_is_a_known_limit(self, cmd: str) -> None:
+        assert not self._keystone(cmd), cmd
+        assert not self._catalog_matches(cmd), cmd
 
     @pytest.mark.parametrize("cmd", ALLOWED)
     def test_benign_commands_pass_both_tiers(self, cmd: str) -> None:

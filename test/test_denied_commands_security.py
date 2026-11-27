@@ -373,9 +373,10 @@ class TestSelfProtectionFlagInterposition:
         force back on. Both spellings must resolve to ``None`` (reported by
         ``_resolved_pin_ids`` as pinning nothing) rather than to an id the
         catalog cannot display or toggle, and the alias map is pinned to its EXACT
-        contents -- the prior spellings of ``reverse-shell-nc`` and of the two
-        interpreter-payload rows -- so it cannot quietly re-acquire an entry for a
-        deleted row (a ratchet may only tighten); the row each entry names must
+        contents -- the prior spellings of ``reverse-shell-nc``, of the two
+        interpreter-payload rows and of the three AWS rows whose first word must
+        stand outside a grep search -- so it cannot quietly re-acquire an entry for
+        a deleted row (a ratchet may only tighten); the row each entry names must
         also EXIST.
         """
         from kiro_crew import security
@@ -384,7 +385,13 @@ class TestSelfProtectionFlagInterposition:
         # other addition) fails here until these lines are changed on purpose.
         aliases = dict(security._LEGACY_RULE_ID_BY_PATTERN)
         assert aliases.pop("nc -e" + ".*") == "reverse-shell-nc"
-        assert sorted(aliases.values()) == [_RULE_MINT + "-argv", _RULE_KILL + "-interpreter"]
+        assert sorted(aliases.values()) == [
+            "credential-exfil-env-awk-sed-aws",
+            "credential-exfil-env-grep-aws",
+            _RULE_MINT + "-argv",
+            "credential-exfil-python-botocore-credentials",
+            _RULE_KILL + "-interpreter",
+        ]
         live_ids = {r.id for r in BUILTIN_DENIED_RULES}
         for legacy, rule_id in security._LEGACY_RULE_ID_BY_PATTERN.items():
             assert rule_id in live_ids, legacy
@@ -402,6 +409,32 @@ class TestSelfProtectionFlagInterposition:
         # ...while a live row still resolves by its own spelling.
         live = next(r for r in BUILTIN_DENIED_RULES if r.id == "self-protection-cron-adopt")
         assert security._rule_id_for_pattern(live.pattern) == live.id
+
+    def test_a_pin_on_the_prior_spelling_of_a_narrowed_aws_row_still_resolves(self):
+        """A governance policy persists the pattern STRING it pinned. Three AWS rows
+        changed their pattern when a word grep only searches for stopped counting, so
+        each prior spelling is a legacy alias: without it the pin resolves to no rule
+        and a local opt-out switches off a row the administrator pinned."""
+        from kiro_crew import security
+        from kiro_crew.security import denied_rules
+
+        dump = rf"(?<![\w-]){denied_rules._ENV_DUMP_VERBS}(?!\w)" + r".*\|.*"
+        prior = {
+            "credential-exfil-env-grep-aws": dump
+            + r"(?<![\w-])[a-z0-9]{0,5}grep(?!\w)"
+            + r".*"
+            + denied_rules._AWS_TEXT_VAR_SELECTOR,
+            "credential-exfil-env-awk-sed-aws": dump
+            + r"(?<![\w-])(?:[gmn]?awk|g?sed|ssed)(?!\w)"
+            + r".*"
+            + denied_rules._AWS_VAR_SELECTOR,
+            "credential-exfil-python-botocore-credentials": ".*python.*botocore.*credentials.*",
+        }
+        for rule_id, pattern in prior.items():
+            live = next(r for r in BUILTIN_DENIED_RULES if r.id == rule_id)
+            assert pattern != live.pattern, rule_id
+            assert security._rule_id_for_pattern(pattern) == rule_id, rule_id
+            assert security._rule_id_for_pattern(live.pattern) == rule_id, rule_id
 
     def test_legacy_alias_spellings_stay_out_of_the_enforced_catalog(self):
         """Aliases are lookup-only: not enforced, not built-in, not in the golden."""
@@ -1694,8 +1727,9 @@ class TestIsDeniedReDoSResistance:
           1. ROUTING — the chain rules take the full-input fragment path (never the bounded
              whole-regex fallback, whose truncation cap is pinned separately by
              ``test_documented_bound_applies_only_where_the_bounded_engine_is_needed``), and every fragment they
-             split into is a plain literal, so each is one forward ``re.search`` scan with no
-             variable-width backtracking;
+             split into is a plain literal or the pinned segment-local interpreter
+             opening. That opening tests each word once; its separate grep-redefinition
+             branch starts with a literal and has only bounded or whitespace runs;
           2. INVOCATIONS — doubling the adversarial input leaves the engine-invocation trace
              IDENTICAL (same searches, same patterns, same order), so the only thing that grows
              with the input is the length of each single linear scan.
@@ -1730,11 +1764,44 @@ class TestIsDeniedReDoSResistance:
             )
             fragments = [p.pattern for p in matcher._frag_res]
             assert len(fragments) >= 3, fragments
-            for fragment in fragments:
-                assert not re.search(r"[.*+?()\[\]{}|^$]", re.sub(r"\\.", "", fragment)), (
-                    f"fragment {fragment!r} of {rule.id} is not a plain literal — a "
-                    "single forward scan is no longer guaranteed linear"
-                )
+            for index, fragment in enumerate(fragments):
+                assert not security._polynomial_backtracking_prone(fragment), fragment
+                if rule.id == "credential-exfil-python-botocore-credentials" and index == 0:
+                    from kiro_crew.security import denied_rules
+
+                    # Pin the complete nonliteral shape, not just the presence of
+                    # an anchor. Its prefix cannot cross a segment; the left word
+                    # bound and tempered prefix prevent overlapping token retries.
+                    # The polynomial predicate alone does not detect either defect.
+                    breaks = r"\n;&|(`{"
+                    start = rf"(?:^(?!running: )|^running: |[{breaks}])"
+                    head = r"[^\S\n]*[ef]?grep(?=\s)"
+                    position = rf"{start}(?!{head})[^{breaks}]*?"
+                    # The plain-grep alias exception is a look-ahead with no
+                    # unbounded run before a break.
+                    plain_alias = (
+                        rf"(?:'[ef]?grep(?:[^\S\n][^'{breaks}]*)?'"
+                        rf"|\"[ef]?grep(?:[^\S\n][^\"$\\{breaks}]*)?\""
+                        r"|[ef]?grep)"
+                        rf"(?![^\s{breaks}])"
+                    )
+                    rebound = (
+                        r"(?:(?<![\w.-])[ef]?grep\s*\(\s*\)"
+                        r"|(?<![\w-])function\s+[ef]?grep(?![\w-])"
+                        rf"|(?<![\w-])alias\s[^{breaks}]{{0,200}}?(?<![\w./-])[ef]?grep="
+                        rf"(?!{plain_alias})"
+                        rf"|(?<![\w-])hash\s[^{breaks}]{{0,200}}?(?<![\w./-])[ef]?grep(?![\w-]))"
+                    )
+                    assert denied_rules._COMMAND_POSITION == position
+                    assert fragment == (
+                        rf"(?:{position}(?<![\w.-])(?:(?!python)[\w.-])*"
+                        rf"python[\w.-]*(?![\w./=-])|{rebound})"
+                    )
+                else:
+                    assert not re.search(r"[.*+?()\[\]{}|^$]", re.sub(r"\\.", "", fragment)), (
+                        f"fragment {fragment!r} of {rule.id} is not a plain literal — a "
+                        "single forward scan is not guaranteed linear"
+                    )
 
         # (3) Work, measured BEFORE the stand-ins below are installed, so their own
         # instructions are not in it.

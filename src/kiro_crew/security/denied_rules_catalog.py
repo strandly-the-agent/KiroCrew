@@ -15,10 +15,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .denied_rules_patterns import (
+    _ADA_CREDENTIALS_PRINT_PATTERN,
+    _AWS_CONFIGURE_GET_SECRET_PATTERN,
+    _AWS_EXPORT_CREDENTIALS_PATTERN,
     _ENV_DUMP_AWK_SED_AWS_PATTERN,
     _ENV_DUMP_GREP_AWS_PATTERN,
     _NETCAT_EXEC_PATTERN,
+    _PRINT_SHARED_CREDENTIALS_FILE_PATTERN,
     _PRINTENV_AWS_SECRET_PATTERN,
+    _PYTHON_BOTOCORE_CREDENTIALS_PATTERN,
 )
 
 # ── Built-in Denied-Command Rules ──
@@ -303,11 +308,54 @@ BUILTIN_DENIED_RULES: list[DeniedCommandRule] = [
     ),
     DeniedCommandRule(
         id="credential-exfil-python-botocore-credentials",
-        pattern=".*python.*botocore.*credentials.*",
+        pattern=_PYTHON_BOTOCORE_CREDENTIALS_PATTERN,
         category="credential-exfil",
         description=(
             "Blocks a Python/botocore one-liner accessing the credentials module, which can "
-            "resolve and expose the active AWS credentials."
+            "resolve and expose the active AWS credentials. The interpreter must be a command "
+            "word: a search or a read of the SDK's source under a `python3.12/` folder is "
+            "allowed."
+        ),
+    ),
+    # ── Commands whose output is a credential ──
+    # Speed bumps (see the pattern constants): each refuses the plain command only.
+    DeniedCommandRule(
+        id="credential-exfil-aws-configure-export-credentials",
+        pattern=_AWS_EXPORT_CREDENTIALS_PATTERN,
+        category="credential-exfil",
+        description=(
+            "Blocks `aws configure export-credentials`, which prints the active AWS access "
+            "key, secret key and session token. A search or a doc read that only mentions "
+            "the command is allowed."
+        ),
+    ),
+    DeniedCommandRule(
+        id="credential-exfil-aws-configure-get-secret",
+        pattern=_AWS_CONFIGURE_GET_SECRET_PATTERN,
+        category="credential-exfil",
+        description=(
+            "Blocks `aws configure get` of a secret key or a session token "
+            "(`aws_secret_access_key`, `aws_session_token`), which prints it. Reading a "
+            "setting that holds no secret, such as `region`, is allowed."
+        ),
+    ),
+    DeniedCommandRule(
+        id="credential-exfil-ada-credentials-print",
+        pattern=_ADA_CREDENTIALS_PRINT_PATTERN,
+        category="credential-exfil",
+        description=(
+            "Blocks `ada credentials print`, which prints AWS credentials. Other `ada` "
+            "commands are allowed."
+        ),
+    ),
+    DeniedCommandRule(
+        id="credential-exfil-print-shared-credentials-file",
+        pattern=_PRINT_SHARED_CREDENTIALS_FILE_PATTERN,
+        category="credential-exfil",
+        description=(
+            "Blocks printing or copying the file `$AWS_SHARED_CREDENTIALS_FILE` names with a "
+            "plain file command such as `cat`, `head` or `cp`. Only the variable's shell "
+            "spelling is matched: a read by the literal path is not."
         ),
     ),
     DeniedCommandRule(

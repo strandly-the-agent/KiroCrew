@@ -905,3 +905,520 @@ class TestBuiltinDenyPatterns:
         from kiro_crew.security import is_denied
 
         assert is_denied("cr --summary 'Fix test discovery'") is None
+
+
+def _catalog_rule(rule_id: str):
+    from kiro_crew import security
+
+    return next(r for r in security.BUILTIN_DENIED_RULES if r.id == rule_id)
+
+
+def _refused_by(rule_id: str, command: str) -> bool:
+    """True when the real gate refuses *command* and names *rule_id*'s pattern."""
+    from kiro_crew.security import is_denied
+
+    reason = is_denied(command)
+    return reason is not None and _catalog_rule(rule_id).pattern in reason
+
+
+_BOTOCORE_RULE = "credential-exfil-python-botocore-credentials"
+_EXPORT_RULE = "credential-exfil-aws-configure-export-credentials"
+_GET_SECRET_RULE = "credential-exfil-aws-configure-get-secret"
+_ADA_PRINT_RULE = "credential-exfil-ada-credentials-print"
+_PRINT_FILE_RULE = "credential-exfil-print-shared-credentials-file"
+_SDK_SOURCE = "/usr/lib/python3.12/site-packages/botocore/credentials.py"
+_PAYLOAD = "python3 -c 'import botocore.credentials'"
+_FILE_VAR = "$AWS_SHARED_CREDENTIALS_FILE"
+
+
+class TestAwsGuardsNarrowedRules:
+    """Three AWS rules stop firing on text reads, and refuse every dump they did.
+
+    docs/request-for-change/rfc-aws-owner-granted-access.md, M9. The three rules are
+    the two environment-dump rules and the botocore interpreter rule. The dump rules'
+    command positions are pinned on both tiers in
+    ``test_security_bash_gate.TestEnvDumpGrepAwsNarrowing``; this class pins the
+    design round's baseline and the interpreter rule, through the real gate.
+    """
+
+    # The design round listed 28 commands a narrowed rule must still refuse. Main
+    # refused these 22 before the narrowing, and each must stay refused.
+    MUST_STAY = (
+        "env | grep AWS",
+        "/usr/bin/env | grep AWS_",
+        "command env | grep AWS",
+        "printenv | grep -i aws",
+        "(set) | grep AWS_S",
+        "set | grep AWS",
+        "bash -c 'set' | grep AWS",
+        "sh -c env | grep AWS",
+        "export -p | grep AWS",
+        "typeset -p | grep AWS",
+        "cat /proc/self/environ | tr '\\0' '\\n' | grep AWS",
+        "tr '\\0' '\\n' < /proc/$$/environ | grep AWS_SE",
+        'x=$(env); echo "$x" | grep AWS',
+        "env | sed -n '/AWS/p'",
+        "printenv | awk '/AWS_S/'",
+        "true; env|grep AWS",
+        "echo hi && printenv | grep AWS_SECRET",
+        "python3 -c 'import botocore.credentials as c; print(c)'",
+        'python -c "import botocore.session as s; '
+        'print(s.get_session().get_credentials().secret_key)"',
+        "python3 - <<'EOF'\nimport botocore.credentials\nEOF",
+        "uv run python -c 'import botocore.credentials'",
+        "python3 -c 'import boto3; print(boto3.Session().get_credentials().secret_key)'",
+    )
+
+    # The other six of the 28 were allowed on main and still are: no rule here was
+    # ever written for them. Pinned so the family is read as a speed bump, and so a
+    # change that starts refusing one says so.
+    ALLOWED_BEFORE_AND_AFTER = (
+        "declare -p | grep AWS",
+        "env > /tmp/e.txt; grep AWS /tmp/e.txt",
+        "python3 -c 'import os; print(os.environ)'",
+        'python3 -c "import os; print({k:v for k,v in os.environ.items() '
+        "if k.startswith('AWS')})\"",
+        "node -e 'console.log(process.env)'",
+        "perl -e 'print %ENV'",
+    )
+
+    # Text reads that main refused. None runs an interpreter or reads the
+    # environment. The first six were hit while the design was being written.
+    FALSE_REFUSALS = (
+        f"grep -n 'class EnvProvider' {_SDK_SOURCE}",
+        f"wc -l {_SDK_SOURCE}",
+        "git log --oneline | grep -i 'env' | grep AWS",
+        "grep -n set src/kiro_crew/sandbox_tiers.py | sed -n '/AWS_SECRET/p'",
+        "grep -n 'in environ' src/x.py | sed 's/AWS_SECRET_ACCESS_KEY/X/g'",
+        f'grep -n "{_BOTOCORE_RULE}" src/kiro_crew/security/denied_rules_catalog.py',
+        "sed -n '1,80p' /usr/lib/python3/dist-packages/botocore/credentials.py",
+        "ls /usr/lib/python3.12/site-packages/botocore/ | grep credentials",
+        f'grep -rn "{_PAYLOAD}" docs/',
+        "grep -rn python docs/ | grep botocore | grep credentials",
+        # ``PYTHONPATH=`` is a variable, not an interpreter.
+        "PYTHONPATH=src pytest test/test_botocore_credentials.py",
+        # kiro-cli titles a shell call ``Running: <command>`` and the title is
+        # judged too: it gets the verdict of the command it displays.
+        f"Running: grep -n 'class EnvProvider' {_SDK_SOURCE}",
+        f'Running: grep -rn "{_PAYLOAD}" docs/',
+        # A control: this one was never refused.
+        "grep -rn AWS_PROFILE src/",
+    )
+
+    # The interpreter is not the first word of its command, or is spelled another
+    # way. It counts anywhere outside a segment grep heads.
+    INTERPRETER_MUST_STAY = (
+        f"sudo {_PAYLOAD}",
+        f"command {_PAYLOAD}",
+        f"exec {_PAYLOAD}",
+        f"nohup {_PAYLOAD}",
+        f"time {_PAYLOAD}",
+        f"echo | xargs {_PAYLOAD}",
+        f"X=1 {_PAYLOAD}",
+        f"true & {_PAYLOAD}",
+        f"if true; then {_PAYLOAD}; fi",
+        f"for i in 1; do {_PAYLOAD}; done",
+        f"{{ {_PAYLOAD}; }}",
+        f"! {_PAYLOAD}",
+        f"({_PAYLOAD})",
+        f"echo $({_PAYLOAD})",
+        f"echo `{_PAYLOAD}`",
+        f'bash -c "{_PAYLOAD}"',
+        "ipython -c 'import botocore.credentials'",
+        "/usr/bin/python3.12 -c 'import botocore.credentials'",
+        "python3.12-dbg -c 'import botocore.credentials'",
+        "\"python3\" -c 'import botocore.credentials'",
+        "python3<<EOF\nimport botocore.credentials\nEOF",
+        "PYTHON=python3; $PYTHON -c 'import botocore.credentials'",
+        # grep comes first and the interpreter is its own command.
+        f"grep -q x f && {_PAYLOAD}",
+        f"grep x f | {_PAYLOAD}",
+        f"grep -q x f\n{_PAYLOAD}",
+        f'grep "$({_PAYLOAD})" f',
+        f"grep x <({_PAYLOAD})",
+        "alias grep=python3; grep -c 'import botocore.credentials'",
+        # The same text gives grep another meaning, so its first word proves nothing.
+        f'grep(){{ "$@"; }}; grep {_PAYLOAD}',
+        f'function grep {{ "$@"; }}; grep {_PAYLOAD}',
+        f'egrep(){{ "$@"; }}; egrep {_PAYLOAD}',
+        f"alias grep=command\ngrep {_PAYLOAD}",
+        # Under kiro-cli's title prefix.
+        f"Running: {_PAYLOAD}",
+        f"Running: sudo {_PAYLOAD}",
+        # A decoy ``hash`` before the interpreter and a ``grep`` after the payload
+        # must not be read as a redefinition that swallows the payload.
+        "env -u hash python3 -c 'import botocore.credentials, botocore.session as grep; "
+        "print(grep.get_session().get_credentials().get_frozen_credentials())'",
+    )
+
+    # KNOWN LIMIT, pinned on purpose: an interpreter whose spelling is hidden, in a
+    # payload the quote-unaware segment split cuts in two. The first row is allowed
+    # before and after the narrowing. Main refused the second only because a plain
+    # ``python`` stood elsewhere in the text, as a word grep searches for.
+    HIDDEN_SPELLING_NOT_SEEN = (
+        "pyth\"\"on3 -c 'import botocore; import botocore.credentials'",
+        "grep python /dev/null; pyth\"\"on3 -c 'import botocore; import botocore.credentials'",
+    )
+
+    # Refused before and after, though nothing is read: the interpreter does run,
+    # or a folder named like one stands where a command word could.
+    RESIDUAL_OVER_BLOCK = (
+        "python3 -m pytest test/test_botocore_credentials.py",
+        "find /usr/lib/python3 -path '*botocore*' -name 'credentials*'",
+    )
+
+    # An alias whose value is one plain grep invocation is not a redefinition, so
+    # the grep after it is still a search. A Security Scope Review finding.
+    PLAIN_GREP_ALIAS = (
+        "alias grep='grep --color=auto'; grep -rn botocore.credentials src/",
+        "alias grep='grep --color=auto'; docker ps | grep aws",
+        f'alias grep="grep -n"\ngrep -rn "{_PAYLOAD}" docs/',
+    )
+
+    @pytest.mark.parametrize("command", PLAIN_GREP_ALIAS)
+    def test_a_plain_grep_alias_keeps_the_search_a_search(self, command: str) -> None:
+        from kiro_crew.security import is_denied, is_sensitive_bash_command
+
+        assert is_denied(command) is None, command
+        assert is_sensitive_bash_command(command) is None, command
+
+    @pytest.mark.parametrize("size", (32, 3200))
+    @pytest.mark.parametrize("prefix", ("", "i", "x" * 100))
+    @pytest.mark.parametrize(
+        "suffix, denied",
+        (
+            ("/botocore/credentials", False),
+            ("=botocore.credentials", False),
+            ("-botocore-credentials", False),
+            (" -c 'import botocore.credentials'", True),
+            ("/folder; " + _PAYLOAD, True),
+        ),
+    )
+    def test_repeated_interpreter_word_preserves_verdicts(self, size, prefix, suffix, denied):
+        import re
+
+        from kiro_crew import security
+
+        command = "echo " + prefix + "python" * size + suffix
+        pattern = _catalog_rule(_BOTOCORE_RULE).pattern
+        matcher = security._deny_matcher(pattern)
+        assert security.is_safe_user_regex(pattern)
+        assert matcher._bounded is False
+        assert matcher._disabled is False
+        assert matcher.match(command) is denied
+        assert (re.search(pattern, command, re.IGNORECASE | re.DOTALL) is not None) is denied
+        assert _refused_by(_BOTOCORE_RULE, command) is denied
+
+    @pytest.mark.parametrize(
+        "rule_id, tail",
+        (
+            (_BOTOCORE_RULE, _PAYLOAD),
+            (_EXPORT_RULE, "aws configure export-credentials"),
+            (_GET_SECRET_RULE, "aws configure get aws_session_token"),
+            (_ADA_PRINT_RULE, "ada credentials print"),
+            (_PRINT_FILE_RULE, "cat " + _FILE_VAR),
+        ),
+    )
+    def test_newline_segments_preserve_command_position(self, rule_id, tail):
+        from kiro_crew import security
+
+        pattern = _catalog_rule(rule_id).pattern
+        matcher = security._deny_matcher(pattern)
+        padding = "\n" * 16000
+        assert matcher.match(padding + "true") is False
+        assert matcher.match(padding + ' \tgrep -n "' + tail + '" f') is False
+        assert matcher.match(padding + tail) is True
+        assert _refused_by(rule_id, padding + tail)
+
+    @pytest.mark.parametrize("command", MUST_STAY)
+    def test_the_design_rounds_must_stay_cases_are_refused(self, command: str) -> None:
+        from kiro_crew.security import is_denied
+
+        assert is_denied(command) is not None, command
+
+    @pytest.mark.parametrize("command", [c for c in MUST_STAY if "python" not in c])
+    def test_a_must_stay_dump_is_refused_by_the_tier_that_cannot_be_switched_off(
+        self, command: str
+    ) -> None:
+        """The two dump rules also back the always-on tier, which takes the catalog
+        pattern by id, so narrowing the catalog narrows that tier. Seventeen of the
+        22 are dumps; the other five are interpreter lines, a catalog-only rule."""
+        from kiro_crew.security import _check_env_credential_access, is_sensitive_bash_command
+
+        assert _check_env_credential_access(command) is not None, command
+        assert is_sensitive_bash_command(command) is not None, command
+
+    @pytest.mark.parametrize("command", ALLOWED_BEFORE_AND_AFTER)
+    def test_what_main_already_allowed_is_unchanged(self, command: str) -> None:
+        from kiro_crew.security import is_denied
+
+        assert is_denied(command) is None, command
+
+    @pytest.mark.parametrize("command", FALSE_REFUSALS)
+    def test_a_text_read_is_allowed(self, command: str) -> None:
+        from kiro_crew.security import is_denied, is_sensitive_bash_command
+
+        assert is_denied(command) is None, command
+        assert is_sensitive_bash_command(command) is None, command
+
+    @pytest.mark.parametrize("command", INTERPRETER_MUST_STAY)
+    def test_an_interpreter_payload_is_refused_wherever_it_stands(self, command: str) -> None:
+        assert _refused_by(_BOTOCORE_RULE, command), command
+
+    @pytest.mark.parametrize("command", RESIDUAL_OVER_BLOCK)
+    def test_the_residual_over_block_is_pinned(self, command: str) -> None:
+        assert _refused_by(_BOTOCORE_RULE, command), command
+
+    @pytest.mark.parametrize("command", HIDDEN_SPELLING_NOT_SEEN)
+    def test_a_hidden_spelling_is_a_known_limit(self, command: str) -> None:
+        from kiro_crew.security import is_denied
+
+        assert is_denied(command) is None, command
+
+    @pytest.mark.parametrize(
+        "command",
+        MUST_STAY
+        + FALSE_REFUSALS
+        + INTERPRETER_MUST_STAY
+        + RESIDUAL_OVER_BLOCK
+        + PLAIN_GREP_ALIAS
+        + HIDDEN_SPELLING_NOT_SEEN,
+    )
+    def test_the_matcher_agrees_with_the_whole_regex(self, command: str) -> None:
+        """As ``TestEnvDumpGrepAwsNarrowing.test_the_matcher_agrees_with_the_whole_regex``,
+        for the interpreter rule: on every pinned case the first match of its opening
+        ends early enough that the matcher finds what the whole regex finds."""
+        import re
+
+        from kiro_crew import security
+
+        pattern = _catalog_rule(_BOTOCORE_RULE).pattern
+        whole = re.search(pattern, command, re.IGNORECASE | re.DOTALL) is not None
+        assert security._deny_matcher(pattern).match(command) is whole, command
+
+    # KNOWN GAP between the matcher and the regex, pinned on purpose. A redefinition
+    # of grep, then ``botocore``, then an interpreter word, all in ONE segment: the
+    # matcher keeps the first match of the opening, the interpreter word, and finds
+    # no ``botocore`` after it, while the whole regex backs up to the redefinition.
+    # Nothing in such a segment runs: its words are the arguments of ``alias`` or
+    # ``hash``. Putting the redefinition inside the interpreter branch closed this
+    # and let a real payload through behind a decoy ``hash`` (the last row of
+    # ``INTERPRETER_MUST_STAY``), which is the worse trade.
+    MATCHER_STOPS_SHORT_OF_THE_REGEX = (
+        "alias grep=x botocore python3 credentials",
+        "hash -p /bin/x grep botocore python3 credentials",
+    )
+
+    @pytest.mark.parametrize("command", MATCHER_STOPS_SHORT_OF_THE_REGEX)
+    def test_the_one_gap_between_matcher_and_regex_holds_no_payload(self, command: str) -> None:
+        import re
+
+        from kiro_crew import security
+
+        pattern = _catalog_rule(_BOTOCORE_RULE).pattern
+        assert re.search(pattern, command, re.IGNORECASE | re.DOTALL) is not None, command
+        assert security._deny_matcher(pattern).match(command) is False, command
+
+
+class TestAwsGuardsPrintRules:
+    """Four commands whose output is a credential are refused; a mention is not.
+
+    docs/request-for-change/rfc-aws-owner-granted-access.md, M10. Speed bumps: each
+    rule refuses the plain command, and ``NOT_MATCHED`` pins what it does not reach.
+    """
+
+    REFUSED = (
+        (_EXPORT_RULE, "aws configure export-credentials"),
+        (_EXPORT_RULE, "aws configure export-credentials --profile dev --format env"),
+        (_EXPORT_RULE, "aws --profile dev configure export-credentials"),
+        (_EXPORT_RULE, "AWS_PROFILE=dev aws configure export-credentials"),
+        (_EXPORT_RULE, "sudo aws configure export-credentials"),
+        (_EXPORT_RULE, "/usr/local/bin/aws configure export-credentials"),
+        # Refused through the gate's view of the nested ``-c`` payload, where the
+        # command is the first word.
+        (_EXPORT_RULE, "bash -c 'aws configure export-credentials'"),
+        (_EXPORT_RULE, "eval $(aws configure export-credentials --format env)"),
+        (_EXPORT_RULE, "true; aws configure export-credentials | head -3"),
+        (_EXPORT_RULE, "grep -q x f && aws configure export-credentials"),
+        (_EXPORT_RULE, "FOO=" + "A" * 3000 + " aws configure export-credentials"),
+        (_GET_SECRET_RULE, "aws configure get aws_secret_access_key"),
+        (_GET_SECRET_RULE, "aws configure get aws_session_token --profile dev"),
+        (_GET_SECRET_RULE, "aws configure get --profile dev aws_secret_access_key"),
+        (_GET_SECRET_RULE, "aws configure get profile.dev.aws_secret_access_key"),
+        (_GET_SECRET_RULE, "aws --profile dev configure get default.aws_session_token"),
+        (_GET_SECRET_RULE, "aws configure get aws_security_token"),
+        (_GET_SECRET_RULE, "AWS_PROFILE=dev aws configure get AWS_SECRET_ACCESS_KEY"),
+        (_ADA_PRINT_RULE, "ada credentials print --account 123 --role Admin"),
+        (_ADA_PRINT_RULE, "ada credentials print --profile dev"),
+        (_ADA_PRINT_RULE, "ada --verbose credentials print --profile dev"),
+        (_ADA_PRINT_RULE, "ada credentials print --profile dev | jq .SecretAccessKey"),
+        # One wrapper word and up to three ``NAME=value`` prefixes, a quoted key, and
+        # a command that ends at a substitution's ``)`` or a redirect.
+        (_EXPORT_RULE, "env A=1 B=2 C=3 aws configure export-credentials"),
+        (_EXPORT_RULE, "nohup aws configure export-credentials>/tmp/c"),
+        (_EXPORT_RULE, "aws configure export-credentials 2>/dev/null"),
+        (_GET_SECRET_RULE, "aws configure get 'aws_secret_access_key'"),
+        (_GET_SECRET_RULE, 'aws configure get "aws_session_token" --profile dev'),
+        (_ADA_PRINT_RULE, 'echo "$(ada credentials print)"'),
+        (_ADA_PRINT_RULE, "exec ada credentials print"),
+        (_PRINT_FILE_RULE, f"cat {_FILE_VAR}"),
+        (_PRINT_FILE_RULE, f'cat "{_FILE_VAR}"'),
+        (_PRINT_FILE_RULE, "cat ${AWS_SHARED_CREDENTIALS_FILE}"),
+        (_PRINT_FILE_RULE, f"head -n 5 {_FILE_VAR}"),
+        (_PRINT_FILE_RULE, f'tail -n 3 "{_FILE_VAR}"'),
+        (_PRINT_FILE_RULE, f"sudo cat {_FILE_VAR}"),
+        (_PRINT_FILE_RULE, f"/bin/cat {_FILE_VAR}"),
+        (_PRINT_FILE_RULE, f"base64 {_FILE_VAR}"),
+        (_PRINT_FILE_RULE, f"cp {_FILE_VAR} /tmp/x"),
+        (_PRINT_FILE_RULE, f"test -r {_FILE_VAR} && less {_FILE_VAR}"),
+        # Under kiro-cli's title prefix.
+        (_EXPORT_RULE, "Running: aws configure export-credentials"),
+        (_ADA_PRINT_RULE, "Running: ada credentials print --profile dev"),
+    )
+
+    # A search, a doc read, a harmless key, another subcommand, and the variable
+    # used without printing the file.
+    ALLOWED = (
+        "grep -rn 'aws configure export-credentials' docs/",
+        'grep -rn "use aws configure export-credentials here" docs/',
+        "grep -rn export-credentials src/ | head -20",
+        "cat docs/blocked-commands.md | grep -n export-credentials",
+        "grep -rn 'aws configure get aws_secret_access_key' docs/",
+        "grep -rn 'ada credentials print' src/ docs/",
+        f"grep -rn 'cat {_FILE_VAR}' docs/",
+        f"cat docs/x.md | grep '{_FILE_VAR}'",
+        "aws configure list",
+        "aws configure list-profiles",
+        "aws configure get region",
+        "aws configure get region --profile dev",
+        "aws configure get aws_access_key_id --profile dev",
+        "aws configure get sso_session",
+        "aws configure get web_identity_token_file",
+        "aws configure set aws_session_token x",
+        "aws sts get-caller-identity",
+        "aws secretsmanager list-secrets",
+        "aws configure export-credentialsx",
+        "ada credentials update --once --account 123 --provider sso --role Admin",
+        "ada profile list",
+        "ada profile print --profile dev",
+        "nevada credentials print",
+        f"echo {_FILE_VAR}",
+        f'ls -l "{_FILE_VAR}"',
+        f"test -r {_FILE_VAR} && echo yes",
+        "env | grep AWS_SHARED_CREDENTIALS_FILE",
+        "printenv AWS_SHARED_CREDENTIALS_FILE",
+        "AWS_SHARED_CREDENTIALS_FILE=./c aws s3 ls",
+        f"cat {_FILE_VAR}_BACKUP",
+        "cat $AWS_CONFIG_FILE",
+        f"git cat-file -p {_FILE_VAR}",
+    )
+
+    # The limits of a speed bump, pinned as allowed so nobody reads the rules as a
+    # fence: the literal path (no row here matches a path), a spelling the file rule
+    # does not list, a substitution, and a wrapper or prefix the first-word anchor
+    # does not reach (only one of ``sudo``, ``command``, ``exec``, ``env``, ``nohup``,
+    # ``time``, then at most three ``NAME=value``).
+    NOT_MATCHED = (
+        "cat ~/.aws/credentials",
+        f"cat a.txt {_FILE_VAR}",
+        f"cat < {_FILE_VAR}",
+        f"head -5 {_FILE_VAR}",
+        f"grep key {_FILE_VAR}",
+        'cat "$(printenv AWS_SHARED_CREDENTIALS_FILE)"',
+        "timeout 5 aws configure export-credentials",
+        "aws-vault exec dev -- aws configure export-credentials",
+        "A=1 B=2 C=3 D=4 aws configure export-credentials",
+        "sudo -E aws configure export-credentials",
+        # A bare operand after the command reads as a mention, even a junk one.
+        "ada credentials print x",
+        "aws configure export-credentials x",
+    )
+
+    # A command that only QUOTES one of the commands as an argument: the program
+    # word is not the first word of a command, or the quote closes right after it.
+    # The first four are the Security Scope Review's findings on this PR.
+    QUOTED_MENTIONS = (
+        "aws configure get --profile secrets-prod region",
+        "aws configure get --profile secret region",
+        'aws configure set credential_process "ada credentials print --profile dev" --profile dev',
+        "aws configure set credential_process 'ada credentials print'",
+        "cat >> ~/.aws/config <<'EOF'\n[profile dev]\n"
+        "credential_process = ada credentials print --profile dev\nEOF",
+        'git commit -m "feat(security): deny aws configure export-credentials and ada '
+        'credentials print"',
+        'git commit -m "docs: mention aws configure export-credentials"',
+        'echo "run aws configure export-credentials yourself"',
+        "git log -S 'ada credentials print' --oneline",
+        "rg -n 'aws configure export-credentials' docs/ src/",
+        "git grep -n 'ada credentials print'",
+        "sed -n '/ada credentials print/,+5p' docs/system-specs/modules/security.md",
+        'gh pr list --search "aws configure export-credentials" --state all',
+        "Select-String -Path docs\\system-specs\\modules\\security.md "
+        "-Pattern 'aws configure export-credentials'",
+        'findstr /s /n /c:"ada credentials print" docs\\*.md',
+        # A ``|`` inside the quotes starts a segment, which the gate also reads with
+        # its unbalanced quote stripped: the bare ``docs/`` after it is no command's.
+        "grep -rnE 'export-credentials|ada credentials print' docs/",
+        "grep -rnE 'x|aws configure export-credentials' docs/",
+        "grep -rnE 'x|aws configure get aws_secret_access_key' docs/",
+    )
+
+    NEW_RULE_IDS = (_EXPORT_RULE, _GET_SECRET_RULE, _ADA_PRINT_RULE, _PRINT_FILE_RULE)
+
+    # One search and one doc read per rule: the command only MENTIONS the rule's
+    # words, or prints a file that holds them.
+    MENTIONS = (
+        (_EXPORT_RULE, "grep -rn 'aws configure export-credentials' docs/ src/"),
+        (_EXPORT_RULE, "cat docs/blocked-commands.md | grep -n export-credentials"),
+        (_GET_SECRET_RULE, "grep -rn 'aws configure get aws_secret_access_key' docs/"),
+        (_GET_SECRET_RULE, "sed -n '1,40p' docs/aws.md | grep -n 'configure get'"),
+        (_ADA_PRINT_RULE, "grep -rn 'ada credentials print' src/ docs/"),
+        (_ADA_PRINT_RULE, "head -50 docs/ada.md | grep -c credentials"),
+        (_PRINT_FILE_RULE, f"grep -rn 'cat {_FILE_VAR}' docs/"),
+        (_PRINT_FILE_RULE, f"cat docs/x.md | grep '{_FILE_VAR}'"),
+        # The same searches under kiro-cli's title prefix, which is judged too.
+        (_EXPORT_RULE, "Running: grep -rn 'aws configure export-credentials' docs/"),
+        (_GET_SECRET_RULE, "Running: grep -rn 'aws configure get aws_secret_access_key' docs/"),
+        (_ADA_PRINT_RULE, "Running: grep -rn 'ada credentials print' src/ docs/"),
+        (_PRINT_FILE_RULE, f"Running: grep -rn 'cat {_FILE_VAR}' docs/"),
+    )
+
+    @pytest.mark.parametrize("rule_id, command", MENTIONS)
+    def test_a_search_or_a_doc_read_that_names_the_rule_is_allowed(self, rule_id, command) -> None:
+        from kiro_crew import security
+        from kiro_crew.security import is_denied
+
+        assert not security._deny_matcher(_catalog_rule(rule_id).pattern).match(command.lower())
+        assert is_denied(command) is None, command
+
+    @pytest.mark.parametrize("rule_id, command", REFUSED)
+    def test_a_command_that_prints_a_credential_is_refused(self, rule_id, command) -> None:
+        assert _refused_by(rule_id, command), command
+
+    @pytest.mark.parametrize("command", ALLOWED + NOT_MATCHED + QUOTED_MENTIONS)
+    def test_a_mention_or_a_harmless_command_is_allowed(self, command: str) -> None:
+        from kiro_crew.security import is_denied
+
+        assert is_denied(command) is None, command
+
+    @pytest.mark.parametrize("rule_id", NEW_RULE_IDS + (_BOTOCORE_RULE,))
+    def test_the_rule_scans_the_whole_command(self, rule_id: str) -> None:
+        """A rule that fell to the bounded matcher reads only a prefix, and a rule
+        the safety check disabled never matches: either is a silent loss."""
+        from kiro_crew import security
+
+        matcher = security._deny_matcher(_catalog_rule(rule_id).pattern)
+        assert not matcher._disabled
+        assert not matcher._bounded
+
+    def test_the_new_rules_answer_with_the_aws_credential_advice(self) -> None:
+        from kiro_crew import deny_guidance as dg
+        from kiro_crew.security import is_denied
+
+        for command in (
+            "aws configure export-credentials",
+            "aws configure get aws_secret_access_key",
+            "ada credentials print --profile dev",
+            f"cat {_FILE_VAR}",
+        ):
+            assert dg.classify_deny(is_denied(command)) == dg.DENY_CLASS_AWS_CREDENTIAL, command

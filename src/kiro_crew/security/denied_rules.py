@@ -116,6 +116,22 @@ _LEGACY_RULE_ID_BY_PATTERN: dict[str, str] = {
         "[\\s,\\[\\]\\(\\)+*'\"=\\w-]*['\"][^'\"]*(?:kiro[-.]?crew|irocrew))"
         "|(?:os\\.kill(?:pg)?|process\\.kill|\\bkillpg)\\s*\\([^)]*irocrew)"
     ): "self-protection-kill-interpreter",
+    # The spellings of three AWS rows before a word grep only searches for stopped
+    # counting (``denied_rules_patterns._DUMP_POSITION``, ``_COMMAND_POSITION``); a
+    # policy written against that catalog pins them.
+    (
+        "(?<![\\w-])(?:environ|printenv|typeset|export\\s+-p|env|set)(?!\\w).*\\|.*(?<!"
+        "[\\w-])[a-z0-9]{0,5}grep(?!\\w).*AWS(?:(?![A-Za-z0-9_]|-[A-Za-z0-9_])|_(?![A-Z"
+        "a-z0-9])|_(?:SECRET|SESSION|SECURITY|ACCESS)|_(?:SECURIT|SECURI|SESSIO|ACCES|S"
+        "ECRE|SECUR|SESSI|ACCE|SECR|SECU|SESS|ACC|SEC|SES|AC|SE|A|S)(?![A-Za-z0-9_]))"
+    ): "credential-exfil-env-grep-aws",
+    (
+        "(?<![\\w-])(?:environ|printenv|typeset|export\\s+-p|env|set)(?!\\w).*\\|.*(?<!"
+        "[\\w-])(?:[gmn]?awk|g?sed|ssed)(?!\\w).*AWS(?:(?![A-Za-z0-9_])|_(?![A-Za-z0-9]"
+        ")|_(?:SECRET|SESSION|SECURITY|ACCESS)|_(?:SECURIT|SECURI|SESSIO|ACCES|SECRE|SE"
+        "CUR|SESSI|ACCE|SECR|SECU|SESS|ACC|SEC|SES|AC|SE|A|S)(?![A-Za-z0-9_]))"
+    ): "credential-exfil-env-awk-sed-aws",
+    (".*python.*botocore.*credentials.*"): "credential-exfil-python-botocore-credentials",
 }
 
 
@@ -1475,16 +1491,35 @@ _sys.modules[__name__].__class__ = _facade_mirror.MirroredModule
 __all__ = sorted(n for n in set(globals()) | set(_EXPORTS) if not n.startswith("_"))
 if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and IDEs
     from kiro_crew.security.denied_rules_patterns import (  # noqa: F401
+        _ADA_CREDENTIALS_PRINT_PATTERN,
+        _AWS_CONFIGURE,
+        _AWS_CONFIGURE_GET_SECRET_PATTERN,
+        _AWS_EXPORT_CREDENTIALS_PATTERN,
+        _AWS_SECRET_KEY,
         _AWS_SECRET_VAR_NAMES,
         _AWS_SECRET_WORD_PREFIXES,
         _AWS_SECRET_WORDS,
         _AWS_TEXT_VAR_SELECTOR,
         _AWS_VAR_SELECTOR,
+        _CLI_FLAG_RUN,
+        _COMMAND_BREAKS,
+        _COMMAND_POSITION,
+        _COMMAND_START,
+        _DUMP_POSITION,
         _ENV_DUMP_AWK_SED_AWS_PATTERN,
         _ENV_DUMP_GREP_AWS_PATTERN,
+        _ENV_DUMP_START,
         _ENV_DUMP_VERBS,
+        _GREP_ALIAS_PLAIN,
+        _GREP_HEAD,
+        _GREP_REBOUND,
+        _GREP_SEARCH_WORDS,
         _NETCAT_EXEC_PATTERN,
+        _PRINT_SHARED_CREDENTIALS_FILE_PATTERN,
         _PRINTENV_AWS_SECRET_PATTERN,
+        _PYTHON_BOTOCORE_CREDENTIALS_PATTERN,
+        _SEGMENT_START,
+        _WORD_END,
         _aws_secret_word_prefix_alternation,
     )
     from kiro_crew.security.denied_rules_tables import (  # noqa: F401
