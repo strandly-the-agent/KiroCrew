@@ -19,6 +19,7 @@ import { CopyCommand } from '../../components/agentHarness/CopyCommand'
 import { i18nT } from '../../i18n/t'
 import { WorkConfirmDeclined } from '../../utils/workInFlight'
 import { useAppSelector, useAppStore } from '../../store'
+import { selectUpdateInstalling } from '../../components/UpdatePill'
 import { fmtRelative } from '../../i18n/format'
 import { InAppUpdateFlow, RestartGatewayButton, copyCommand, useInstalledAndWaiting } from './AboutPanelUpdateFlow'
 import { AboutPanelUpdateChanges } from './AboutPanelUpdateChanges'
@@ -427,7 +428,7 @@ export function AboutPanelGatewayUpdates({
   const offerWaiting = useInstalledAndWaiting(gwTarget)
   const installedWaiting = offerWaiting === 'installed'
   const restartReadyVersion = installedWaiting ? gwTarget : ''
-  const runningDisplay = useAppSelector(s => s.dashboard.status?.version_display) || runningVersion
+  const installing = useAppSelector(selectUpdateInstalling)
   return (
     <div className="flex flex-col gap-2.5">
       {armedVersion && (
@@ -461,7 +462,9 @@ export function AboutPanelGatewayUpdates({
       )}
       {(showUpdate || channelMovePending) ? (
         <>
-          {showUpdate && !(effectiveGwCanArm && offerWaiting) && (
+          {/* The available step's one line. The installing step has its own
+              progress line in the flow below, so this one stands down. */}
+          {showUpdate && !(effectiveGwCanArm && (offerWaiting || installing)) && (
             <p className="text-sm text-muted flex items-center gap-1.5">
               {/* Named from the background check too, so the reader learns which
                   version before running a check of their own. */}
@@ -475,18 +478,21 @@ export function AboutPanelGatewayUpdates({
               <div className="flex flex-col gap-2" data-testid="in-app-update-installed">
                 <p className="text-sm text-muted flex items-center gap-1.5">
                   <RefreshCw size={13} className="lucide-inline text-accent" /> {i18nT(
-                    'pages.settings.aboutPanel.update_installed_restart',
-                    { version: gwTargetDisplay || restartReadyVersion, current: runningDisplay })}
+                    'pages.settings.aboutPanel.update_installed_short',
+                    { version: gwTargetDisplay || restartReadyVersion })}
                 </p>
                 {restartControls && (
                   <>
                     <div>
+                      {/* What a restart costs is said on the confirm step, beside
+                          the button, so the installed step stays one line. */}
                       <RestartGatewayButton
                         primary
                         pending={gwRestart.isPending}
                         restarting={restarting}
                         onConfirm={() => { setApplyError(''); gwRestart.mutate() }}
                         testId="gateway-restart-installed"
+                        armedNote={i18nT('pages.settings.aboutPanel.restart_stops_replies')}
                       />
                     </div>
                     <ErrorNotice message={applyError} report={gwUpdate.applyErrorReport} askAgent testId="gateway-restart-installed-error" />
@@ -512,7 +518,6 @@ export function AboutPanelGatewayUpdates({
               <InAppUpdateFlow
                 version={gwTargetDisplay || gwStatusLatestDisplay || gwTarget || gwStatusLatest}
                 rawVersion={gwTarget}
-                manualCommand={effectiveCommand || ''}
                 isChannelMove={gwChannelMovePending}
               />
             ) : gwManagedByCommand ? (

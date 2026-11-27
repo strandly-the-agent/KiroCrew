@@ -626,7 +626,6 @@ export default function UpdateFoundModal({ held = false }: { held?: boolean } = 
               <InAppUpdateFlow
                 version={candidate.displayVersion}
                 rawVersion={candidate.version}
-                manualCommand=""
                 onHandoff={required ? undefined : () => setHandedOffVersion(candidate.version)}
                 askAgent={!required}
               />
