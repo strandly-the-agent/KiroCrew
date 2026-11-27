@@ -2789,6 +2789,19 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     }
   },
   {
+    "id": "developer.test-pods-use-this-computer-s-sign-in",
+    "label": "Test pods use this computer's sign-in",
+    "labelKey": "pages.developer.featurePreviewsTab.pod_host_sign_in",
+    "description": "Test pods are test copies of Kiro Crew you start on this computer, for example with `kirocrew pod up` or the Dev Fleet app. With this on, a test pod uses this computer's Kiro Crew sign-in instead of asking you to sign in again. While a test pod runs, programs it runs can use your Kiro account, and their usage counts on your account.",
+    "hint": "On: each time a test pod needs to sign in, it gets a temporary key from this computer, never your sign-in itself. The key stops working once the pod stops. Off: each test pod signs in by itself. Pods that run their agent through kiro-cli are unaffected.",
+    "tab": "developer",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "feature-previews"
+    }
+  },
+  {
     "id": "developer.visual-refresh",
     "label": "Visual refresh",
     "labelKey": "pages.developer.featurePreviewsTab.visual_refresh",
