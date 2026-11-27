@@ -104,6 +104,10 @@ BASELINE: dict[str, tuple[int, str]] = {
         3,
         "overflow parts of a cron result, and a reminder's rendered parts",
     ),
+    "slack/gateway_runtime/cron_exec.py": (
+        1,
+        "posts parts already produced by render_for_slack",
+    ),
     "slack/gateway_runtime/cron_failure.py": (
         1,
         "cron failure alert to the job channel or owner DM",

@@ -308,10 +308,10 @@ def _list_tools() -> list[dict[str, Any]]:
                     },
                     "command": {
                         "type": "string",
-                        "description": "Shell command for code-based cron execution "
-                        "(bypasses LLM entirely). Mutually exclusive with 'script'. "
-                        "When set, 'message' is neither sent to an LLM nor passed "
-                        "to the command: put any arguments in the command itself.",
+                        "description": "Shell command, no LLM; exclusive with 'script'. "
+                        "'message' is not passed to it: put arguments in the command. "
+                        "A clean exit's stdout goes to the bell and the job's channel, "
+                        "never a chat (silent: last result only).",
                     },
                     "timeout": {
                         "type": "integer",

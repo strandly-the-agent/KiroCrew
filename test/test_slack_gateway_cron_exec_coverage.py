@@ -1076,6 +1076,21 @@ class TestDeliverScriptResult:
         orch.dashboard_state.notify.assert_not_called()
         orch.dashboard_state.get_slot.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_report_reaches_the_jobs_slack_channel(self):
+        """A job made with ``--channel`` gets its Report posted to that channel."""
+        orch = _make_orchestrator()
+        orch.dashboard_state = _mock_dashboard_state()
+        orch.slack = MagicMock()
+        orch.slack.post_message = AsyncMock(return_value="111.9")
+        job = _job(script="probes.py:check", session_key="", channel="C1")
+        result = {"status": "report", "message": "still red"}
+        async with _cron_cb(orch, script_result=result) as cb:
+            assert await cb(job) == "still red"
+        [call] = orch.slack.post_message.await_args_list
+        assert call.args[0] == "C1"
+        assert "still red" in call.args[1]
+
 
 class TestJobEnvReachesTheRunner:
     """A script or command job hands its own ``env`` block to the sandboxed runner."""

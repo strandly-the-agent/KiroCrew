@@ -1,4 +1,4 @@
-"""Run a command or script cron job and deliver what a script returns.
+"""Run a command or script cron job and deliver what it returns.
 
 Both arms hold the overlap guard for their run and release it in one ``finally``,
 after abandoning the claim hand-off; both pass the fire-time governance gate and the
@@ -6,7 +6,7 @@ claim-time re-vet, and record the run's verdict on the job. A script's
 ``notify()`` authenticates with the live dashboard's internal secret.
 
 Orchestrator fields read: ``_dashboard_runner``, ``_running_script_ids``, ``cron_svc``,
-``dashboard_state``, ``sessions``.
+``dashboard_state``, ``sessions``, ``slack``.
 Orchestrator fields written: none.
 
 Composed by :mod:`kiro_crew.slack.gateway`, whose globals its functions run on;
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from kiro_crew.slack.gateway import (
         _CRON_FAILURE_DETAIL_CAP,
+        _CRON_MSG_LIMIT,
         CronClaimTimeDenied,
         CronJob,
         CronQueueTimeout,
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
         logger,
         redact,
         rehydrate_slot_from_history_async,
+        render_for_slack,
         resurface_stale_grant,
         run_command_sandboxed,
         run_in_cron_pool,
@@ -136,6 +138,9 @@ async def _cron_run_command(self: GatewayOrchestrator, job: CronJob) -> str | No
             await self._alert_cron_failure(job, gate_reason, denied=True)
             return None
         cmd_timeout = job.timeout or 300
+        # Read once, as the script arm does: the output goes to the channel the
+        # run launched with, not to a pin edited while the command ran.
+        run_dest = (job.channel_type, job.target_id)
         # Queue wait is NOT charged to cmd_timeout: see
         # run_in_cron_pool.  The timeout here is a backstop only --
         # run_command_sandboxed already enforces cmd_timeout on the
@@ -258,7 +263,15 @@ async def _cron_run_command(self: GatewayOrchestrator, job: CronJob) -> str | No
             elif code == -1:
                 code = None
             await self._alert_cron_failure(
-                job, reason, exit_code=code if isinstance(code, int) else None
+                job, reason, exit_code=code if isinstance(code, int) else None, pin=run_dest
+            )
+        else:
+            # The scheduler drops this return value, so a clean exit's stdout
+            # reaches the bell and the channel only through this call (silent
+            # included). Never into the origin chat: a row there starts an agent
+            # turn, and a command job is the no-LLM kind.
+            await self._deliver_script_result(
+                job, job.last_result or "", pin=run_dest, to_session=False
             )
         return job.last_result
     except CronQueueTimeout as exc:
@@ -459,16 +472,22 @@ async def _deliver_script_result(
     *,
     remove: bool = False,
     pin: tuple[str, str] | None = None,
+    to_session: bool = True,
 ) -> None:
-    """Deliver a script cron result to its origin session and its pin. Optionally remove the job.
+    """Deliver a script or command cron result to its origin session and its channel.
 
-    *pin* is the ``(channel_type, target_id)`` the run launched with.
+    Optionally remove the job.
+
+    *pin* is the ``(channel_type, target_id)`` the run launched with; with none,
+    the job's Slack ``channel`` gets the result instead. With *to_session* False
+    the dashboard leg is the bell even when the job has an origin session, so no
+    agent turn starts.
     """
     delivered = False
     # `result_ts` names the stored result the note carries (`message` is it).
     note_meta = {"job_id": job.id, "result_ts": job.last_result_ts}
     try:
-        if message and not job.silent and self.dashboard_state and job.session_key:
+        if message and not job.silent and self.dashboard_state and job.session_key and to_session:
             slot_key = job.session_key.removeprefix("dashboard:")
             slot = self.dashboard_state.get_slot(slot_key)
             if slot is None:
@@ -523,7 +542,8 @@ async def _deliver_script_result(
         delivered = True
     except Exception as notify_exc:
         logger.warning("Cron '%s' delivery failed: %s", job.name, notify_exc)
-    if message and not job.silent:
+    launched_pinned = pin is not None and all(pin)
+    if message and not job.silent and (launched_pinned or not job.channel):
         # The creating app is read off the stored job, so this runs before a removal.
         # No origin key: a script's result never went to the chat channel that made it.
         try:
@@ -532,6 +552,20 @@ async def _deliver_script_result(
             )
         except Exception as pin_exc:
             logger.warning("Cron '%s' pinned delivery failed: %s", job.name, pin_exc)
+    elif message and not job.silent and self.slack and job.channel:
+        # The job's Slack channel (`--channel`), on the failure alert's precedence: a
+        # launch pin outranks it. No owner-DM fallback, so a job that prints on every
+        # run does not message its owner each time. A failed post is logged only.
+        try:
+            thread_ts = job.thread_ts
+            for part in render_for_slack(
+                message, limit=_CRON_MSG_LIMIT, header=f"⏰ *Cron: {job.name}*\n\n"
+            ):
+                posted_ts = await self.slack.post_message(job.channel, part, thread_ts)
+                # Overflow parts continue in the job's thread, else under the first post.
+                thread_ts = thread_ts or posted_ts
+        except Exception:
+            logger.warning("Cron '%s': Slack delivery failed", job.name, exc_info=True)
     if remove and delivered and self.cron_svc:
         try:
             await self.cron_svc.remove_job_async(
