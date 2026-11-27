@@ -706,3 +706,11 @@ def stream_context_max() -> int:
     from kiro_crew.security.redaction_structured.stream import CONTEXT
 
     return CONTEXT
+
+
+def stream_look_behind(text: str) -> str:
+    """A stream's look-behind after it lets *text* go (:func:`.headers.cookie_look_behind`)."""
+    from kiro_crew.security.redaction_structured.headers import cookie_look_behind
+    from kiro_crew.security.redaction_structured.stream import CONTEXT
+
+    return cookie_look_behind(text, CONTEXT)
