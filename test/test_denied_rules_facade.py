@@ -1,7 +1,8 @@
 """The rule catalog facade keeps the patch seams the one module had.
 
 ``kiro_crew.security.denied_rules`` is a mirror facade (:mod:`kiro_crew._facade_mirror`) over
-the owners ``denied_rules_catalog`` and ``denied_rules_tables``; the pin resolvers, the
+the owners ``denied_rules_patterns``, ``denied_rules_catalog`` and ``denied_rules_tables``; the
+pin resolvers, the
 exception surface, the matcher, the refusal producer and the environment tier stay in the facade
 itself. The moved code reads its names as plain module globals, so a patch reaches it only
 because the mirror writes the patch into every module holding the name. Two spellings reach the
@@ -54,7 +55,7 @@ PACKAGE = "kiro_crew.security"
 LEAF = "denied_rules"
 SECURITY_DIR = Path(denied_rules.__file__).resolve().parent
 #: The owner modules, in the layer order ``_OWNERS`` must list them.
-OWNERS = ("denied_rules_catalog", "denied_rules_tables")
+OWNERS = ("denied_rules_patterns", "denied_rules_catalog", "denied_rules_tables")
 _THIS_FILE = Path(__file__).resolve()
 #: Text every file that reaches the facade by name holds: a dotted spelling (an import,
 #: a string target, a ``sys.modules`` key, an attribute chain off the package) or an import

@@ -1454,12 +1454,14 @@ def _check_env_credential_access(command: str) -> str | None:
 # module holding the name (:mod:`kiro_crew._facade_mirror`). The header binds the tables
 # ``deny_gate`` reads through this module on every call, so those reads stay plain lookups.
 # Owners never import this module. New work goes to the owner of its responsibility:
+#   ``denied_rules_patterns`` -- the regex text the built-in rows are built from
 #   ``denied_rules_catalog`` -- the row type and the built-in rows
 #   ``denied_rules_tables`` -- the lookups, floor rule id sets and notes keyed to the rows
 from kiro_crew import _facade_mirror  # noqa: E402
 
 #: Owner modules, lowest layer first: the first holder of a name answers its reads.
 _OWNERS = (
+    "kiro_crew.security.denied_rules_patterns",
     "kiro_crew.security.denied_rules_catalog",
     "kiro_crew.security.denied_rules_tables",
 )  # the loop below imports them in this order
@@ -1472,7 +1474,7 @@ _sys.modules[__name__].__class__ = _facade_mirror.MirroredModule
 #: What a star import binds: every public name of the unsplit module's namespace.
 __all__ = sorted(n for n in set(globals()) | set(_EXPORTS) if not n.startswith("_"))
 if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and IDEs
-    from kiro_crew.security.denied_rules_catalog import (  # noqa: F401
+    from kiro_crew.security.denied_rules_patterns import (  # noqa: F401
         _AWS_SECRET_VAR_NAMES,
         _AWS_SECRET_WORD_PREFIXES,
         _AWS_SECRET_WORDS,
